@@ -18,6 +18,7 @@ class PumpingAlarmReceiver : BroadcastReceiver() {
         val step = intent.getStringExtra(PumpingAlarms.EXTRA_STEP) ?: return
         val phaseEnd = intent.getLongExtra(PumpingAlarms.EXTRA_PHASE_END, 0L)
         PumpingAlarms.ensureChannels(appContext)
+        PumpingAlarms.ensureAlarmVolume(appContext)
 
         val speech: String
         when (step) {
