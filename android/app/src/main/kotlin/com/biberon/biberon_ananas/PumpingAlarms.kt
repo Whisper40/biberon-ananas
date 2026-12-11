@@ -8,6 +8,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.media.AudioAttributes
+import android.media.AudioManager
 import android.os.Build
 
 /**
@@ -37,6 +38,7 @@ object PumpingAlarms {
     ) {
         cancel(context)
         ensureChannels(context)
+        ensureAlarmVolume(context)
         val pumpingStart = startMillis + preparationMillis
         val end = pumpingStart + pumpingMillis
         val triggers = mapOf(
@@ -158,6 +160,19 @@ object PumpingAlarms {
             .setCategory(Notification.CATEGORY_ALARM)
             .build()
         notificationManager(context).notify(ALERT_NOTIFICATION_ID, notification)
+    }
+
+    /** Remonte le volume du réveil à 60 % s'il est plus bas, sans jamais le baisser. */
+    fun ensureAlarmVolume(context: Context) {
+        try {
+            val audio = context.getSystemService(AudioManager::class.java)
+            val max = audio.getStreamMaxVolume(AudioManager.STREAM_ALARM)
+            val target = Math.ceil(max * 0.6).toInt()
+            if (audio.getStreamVolume(AudioManager.STREAM_ALARM) < target) {
+                audio.setStreamVolume(AudioManager.STREAM_ALARM, target, 0)
+            }
+        } catch (_: Exception) {
+        }
     }
 
     fun cancelProgress(context: Context) {

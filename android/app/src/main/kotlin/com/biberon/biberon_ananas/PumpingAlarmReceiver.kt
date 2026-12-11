@@ -3,7 +3,10 @@ package com.biberon.biberon_ananas
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.media.AudioManager
 import android.media.RingtoneManager
+import android.media.ToneGenerator
+import android.os.SystemClock
 import android.os.Handler
 import android.os.Looper
 import android.speech.tts.TextToSpeech
@@ -18,6 +21,7 @@ class PumpingAlarmReceiver : BroadcastReceiver() {
         val step = intent.getStringExtra(PumpingAlarms.EXTRA_STEP) ?: return
         val phaseEnd = intent.getLongExtra(PumpingAlarms.EXTRA_PHASE_END, 0L)
         PumpingAlarms.ensureChannels(appContext)
+        PumpingAlarms.ensureAlarmVolume(appContext)
 
         val speech: String
         when (step) {
@@ -69,6 +73,20 @@ class PumpingAlarmReceiver : BroadcastReceiver() {
         // Sécurité : libère toujours le récepteur avant la limite d'Android.
         handler.postDelayed({ finish() }, 9_000)
 
+        // Trois bips courts au volume du réveil, juste avant la voix.
+        val beepsEnd = SystemClock.uptimeMillis() + BEEP_COUNT * BEEP_PERIOD_MS + 150
+        try {
+            val tone = ToneGenerator(AudioManager.STREAM_ALARM, ToneGenerator.MAX_VOLUME)
+            repeat(BEEP_COUNT) { index ->
+                handler.postDelayed(
+                    { tone.startTone(ToneGenerator.TONE_PROP_BEEP, BEEP_DURATION_MS) },
+                    index * BEEP_PERIOD_MS,
+                )
+            }
+            handler.postDelayed({ tone.release() }, BEEP_COUNT * BEEP_PERIOD_MS + 100)
+        } catch (_: Exception) {
+        }
+
         tts = TextToSpeech(context) { status ->
             val engine = tts
             if (status != TextToSpeech.SUCCESS || engine == null) {
@@ -92,11 +110,20 @@ class PumpingAlarmReceiver : BroadcastReceiver() {
                     finish()
                 }
             })
-            val result = engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, "pumping")
-            if (result != TextToSpeech.SUCCESS) {
-                fallbackSound()
-                finish()
-            }
+            val delay = (beepsEnd - SystemClock.uptimeMillis()).coerceAtLeast(0)
+            handler.postDelayed({
+                val result = engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, "pumping")
+                if (result != TextToSpeech.SUCCESS) {
+                    fallbackSound()
+                    finish()
+                }
+            }, delay)
         }
+    }
+
+    private companion object {
+        const val BEEP_COUNT = 3
+        const val BEEP_DURATION_MS = 180
+        const val BEEP_PERIOD_MS = 320L
     }
 }

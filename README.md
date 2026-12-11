@@ -7,7 +7,7 @@ Application Android de suivi du quotidien de bébé, inspirée du thème Materia
 - Plusieurs profils enfant : prénom, sexe et date de naissance ; sélection de l’enfant actif.
 - Journal local par enfant affichant automatiquement les événements des 30 derniers jours, filtrable par catégorie, avec les écarts datés entre chaque événement.
 - Allaitement et tirage : sein gauche, droit ou les deux, début modifiable, minuteur avec confirmation d’arrêt, durée ajustable manuellement.
-- Tirage guidé : un appui sur Démarrer enchaîne 2 min de préparation puis 20 min de tirage, avec annonces vocales en français (fin de préparation, 10 min écoulées, fin du tirage) et arrêt automatique. Les alertes sont planifiées auprès d’Android (alarmes exactes) et fonctionnent écran verrouillé ou application fermée ; l’écran reste allumé pendant la séance.
+- Tirage guidé : un appui sur Démarrer enchaîne 2 min de préparation puis 20 min de tirage, avec 3 bips puis annonces vocales en français (fin de préparation, 10 min écoulées, fin du tirage) et arrêt automatique. Les alertes sont planifiées auprès d’Android (alarmes exactes) et fonctionnent écran verrouillé ou application fermée ; l’écran reste allumé pendant la séance et le volume du réveil est remonté à 60 % s’il est plus bas.
 - Biberon : début modifiable et quantité de 10 à 300 mL par incréments de 10, ou N/A.
 - Poids au centième de kilogramme et taille au centimètre entier.
 - Modification et suppression d’événements enregistrés.
@@ -36,7 +36,7 @@ flutter build apk --debug
 
 ## Version et mises à jour Android
 
-La version est déclarée dans `pubspec.yaml` sous la forme `X.Y.Z+build`. Le `versionCode` Android combine les quatre composantes afin de rester croissant d’une release à l’autre. Chaque composante doit rester comprise entre 0 et 99. La version courante est `1.1.0+4`.
+La version est déclarée dans `pubspec.yaml` sous la forme `X.Y.Z+build`. Le `versionCode` Android combine les quatre composantes afin de rester croissant d’une release à l’autre. Chaque composante doit rester comprise entre 0 et 99. La version courante est `1.1.1+5`.
 
 L’application vérifie les releases GitHub du dépôt `Whisper40/biberon-ananas` : Stable consulte la dernière release stable ; Bêta recherche la version la plus élevée parmi les releases publiées et accepte les pré-releases. Une release installable doit inclure un APK signé compatible avec l’identifiant `com.biberon.biberon_ananas`.
 
