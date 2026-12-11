@@ -1,0 +1,128 @@
+import 'package:flutter/services.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+/// Déroulé du tirage guidé : préparation, puis tirage avec alerte à mi-parcours.
+class PumpingPlan {
+  const PumpingPlan({
+    this.preparation = const Duration(minutes: 2),
+    this.pumping = const Duration(minutes: 20),
+    this.halfway = const Duration(minutes: 10),
+  });
+
+  final Duration preparation;
+  final Duration pumping;
+  final Duration halfway;
+
+  Duration get total => preparation + pumping;
+}
+
+enum PumpingPhase { preparation, pumping, done }
+
+/// État calculé à partir de l'heure de lancement : il reste juste même si
+/// l'application a été mise en arrière-plan ou fermée.
+class PumpingProgress {
+  PumpingProgress(this.plan, this.startedAt, DateTime now)
+    : elapsed = now.difference(startedAt);
+
+  final PumpingPlan plan;
+  final DateTime startedAt;
+  final Duration elapsed;
+
+  PumpingPhase get phase {
+    if (elapsed < plan.preparation) return PumpingPhase.preparation;
+    if (elapsed < plan.total) return PumpingPhase.pumping;
+    return PumpingPhase.done;
+  }
+
+  DateTime get pumpingStartedAt => startedAt.add(plan.preparation);
+
+  /// Durée de tirage effective, hors préparation.
+  Duration get pumpingElapsed {
+    final value = elapsed - plan.preparation;
+    if (value.isNegative) return Duration.zero;
+    return value > plan.pumping ? plan.pumping : value;
+  }
+
+  Duration get remainingInPhase => switch (phase) {
+    PumpingPhase.preparation => plan.preparation - elapsed,
+    PumpingPhase.pumping => plan.total - elapsed,
+    PumpingPhase.done => Duration.zero,
+  };
+
+  double get phaseFraction => switch (phase) {
+    PumpingPhase.preparation =>
+      elapsed.inMilliseconds / plan.preparation.inMilliseconds,
+    PumpingPhase.pumping =>
+      pumpingElapsed.inMilliseconds / plan.pumping.inMilliseconds,
+    PumpingPhase.done => 1,
+  };
+
+  bool get halfwayPassed => pumpingElapsed >= plan.halfway;
+}
+
+/// Lance et mémorise une séance guidée, et confie les alertes à Android.
+class PumpingGuide {
+  const PumpingGuide();
+
+  static const _channel = MethodChannel('biberon/pumping');
+  static const _storageKey = 'pumping_guided_started_at';
+
+  /// Au-delà, une séance oubliée n'est plus reprise.
+  static const _resumeWindow = Duration(hours: 2);
+
+  Future<DateTime?> activeSession() async {
+    try {
+      final preferences = await SharedPreferences.getInstance();
+      final millis = preferences.getInt(_storageKey);
+      if (millis == null) return null;
+      final startedAt = DateTime.fromMillisecondsSinceEpoch(millis);
+      if (DateTime.now().difference(startedAt) > _resumeWindow) {
+        await preferences.remove(_storageKey);
+        return null;
+      }
+      return startedAt;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> start(DateTime startedAt, PumpingPlan plan) async {
+    try {
+      final preferences = await SharedPreferences.getInstance();
+      await preferences.setInt(_storageKey, startedAt.millisecondsSinceEpoch);
+    } catch (_) {}
+    await _invoke('schedule', {
+      'startMillis': startedAt.millisecondsSinceEpoch,
+      'preparationMillis': plan.preparation.inMilliseconds,
+      'pumpingMillis': plan.pumping.inMilliseconds,
+      'halfwayMillis': plan.halfway.inMilliseconds,
+    });
+  }
+
+  /// Oublie la séance terminée sans annuler les alertes encore à venir.
+  Future<void> forget() async {
+    try {
+      final preferences = await SharedPreferences.getInstance();
+      await preferences.remove(_storageKey);
+    } catch (_) {}
+  }
+
+  /// Interrompt la séance : plus aucune alerte ne sera déclenchée.
+  Future<void> cancel() async {
+    await forget();
+    await _invoke('cancel');
+  }
+
+  Future<void> keepScreenOn(bool enabled) =>
+      _invoke('keepScreenOn', {'enabled': enabled});
+
+  Future<void> _invoke(String method, [Map<String, Object?>? arguments]) async {
+    try {
+      await _channel.invokeMethod<void>(method, arguments);
+    } on MissingPluginException {
+      // Plateforme sans alertes natives (tests, ordinateur).
+    } on PlatformException {
+      // Une alerte manquée ne doit pas bloquer la saisie.
+    }
+  }
+}
