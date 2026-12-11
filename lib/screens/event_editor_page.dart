@@ -39,6 +39,10 @@ class _EventEditorPageState extends State<EventEditorPage> {
   bool _running = false;
   DateTime? _guidedStart;
 
+  /// La séance guidée mémorisée appartient à cet écran : à oublier une fois
+  /// l'événement validé.
+  bool _sessionOwned = false;
+
   bool get _isGuided => widget.type == BabyEventType.pumping;
   PumpingProgress? get _progress => _guidedStart == null
       ? null
@@ -112,9 +116,15 @@ class _EventEditorPageState extends State<EventEditorPage> {
   }
 
   Future<void> _restoreGuidedSession() async {
-    final startedAt = await widget.pumpingGuide.activeSession();
-    if (startedAt == null || !mounted || _running) return;
-    _guidedStart = startedAt;
+    final session = await widget.pumpingGuide.activeSession();
+    if (session == null || !mounted || _running) return;
+    if (session.babyId != null && session.babyId != widget.babyId) return;
+    _guidedStart = session.startedAt;
+    _sessionOwned = true;
+    final side = BreastSide.values
+        .where((value) => value.name == session.sideName)
+        .firstOrNull;
+    if (side != null) _side = side;
     if (_progress!.phase == PumpingPhase.done) {
       _completeGuided();
       return;
@@ -127,7 +137,13 @@ class _EventEditorPageState extends State<EventEditorPage> {
   void _startGuided() {
     final startedAt = DateTime.now();
     _guidedStart = startedAt;
-    widget.pumpingGuide.start(startedAt, widget.pumpingPlan);
+    _sessionOwned = true;
+    widget.pumpingGuide.start(
+      startedAt,
+      widget.pumpingPlan,
+      babyId: widget.babyId,
+      sideName: _side.name,
+    );
     widget.pumpingGuide.keepScreenOn(true);
     _startGuidedTicker();
     setState(() {
@@ -153,7 +169,6 @@ class _EventEditorPageState extends State<EventEditorPage> {
     final progress = _progress;
     if (progress == null) return;
     _ticker?.cancel();
-    widget.pumpingGuide.forget();
     widget.pumpingGuide.keepScreenOn(false);
     setState(() {
       _running = false;
@@ -185,32 +200,6 @@ class _EventEditorPageState extends State<EventEditorPage> {
         }
       }
     });
-  }
-
-  Future<bool> _confirmAbandon() async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        icon: const Icon(Icons.timer_off_rounded),
-        title: const Text('Abandonner le tirage ?'),
-        content: const Text(
-          'Le minuteur et les annonces vocales seront arrêtés.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('Continuer'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('Abandonner'),
-          ),
-        ],
-      ),
-    );
-    if (confirmed != true) return false;
-    _stopGuided();
-    return true;
   }
 
   void _startTimer() {
@@ -342,6 +331,7 @@ class _EventEditorPageState extends State<EventEditorPage> {
           ? double.parse(_measurementController.text.replaceAll(',', '.'))
           : null,
     );
+    if (_sessionOwned) widget.pumpingGuide.forget();
     Navigator.of(context).pop(event);
   }
 
@@ -349,204 +339,200 @@ class _EventEditorPageState extends State<EventEditorPage> {
   Widget build(BuildContext context) {
     final existing = widget.event != null;
     final progress = _progress;
-    return PopScope(
-      canPop: progress == null,
-      onPopInvokedWithResult: (didPop, _) async {
-        if (didPop) return;
-        final navigator = Navigator.of(context);
-        if (await _confirmAbandon() && mounted) navigator.pop();
-      },
-      child: Scaffold(
-        appBar: AppBar(
-          title: Text(
-            '${existing ? 'Modifier' : 'Ajouter'} · ${widget.type.label}',
-          ),
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(
+          '${existing ? 'Modifier' : 'Ajouter'} · ${widget.type.label}',
         ),
-        body: SafeArea(
-          child: ListView(
-            padding: const EdgeInsets.fromLTRB(20, 12, 20, 28),
-            children: [
-              if (!_isMeasurement) ...[
-                _DateTimeCard(startedAt: _startedAt, onTap: _chooseDateTime),
-                const SizedBox(height: 20),
-              ],
-              if (_isTimed) ...[
-                _SectionTitle(
-                  title: widget.type == BabyEventType.breastfeeding
-                      ? 'Quel sein ?'
-                      : 'Sein utilisé',
-                  subtitle: 'Vous pourrez modifier ces informations plus tard.',
+      ),
+      body: SafeArea(
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(20, 12, 20, 28),
+          children: [
+            if (!_isMeasurement) ...[
+              _DateTimeCard(startedAt: _startedAt, onTap: _chooseDateTime),
+              const SizedBox(height: 20),
+            ],
+            if (_isTimed) ...[
+              _SectionTitle(
+                title: widget.type == BabyEventType.breastfeeding
+                    ? 'Quel sein ?'
+                    : 'Sein utilisé',
+                subtitle: 'Vous pourrez modifier ces informations plus tard.',
+              ),
+              const SizedBox(height: 12),
+              SegmentedButton<BreastSide>(
+                segments: BreastSide.values
+                    .map(
+                      (side) =>
+                          ButtonSegment(value: side, label: Text(side.label)),
+                    )
+                    .toList(),
+                selected: {_side},
+                onSelectionChanged: (selection) {
+                  setState(() => _side = selection.first);
+                  if (_guidedStart != null) {
+                    widget.pumpingGuide.updateSide(_side.name);
+                  }
+                },
+              ),
+              const SizedBox(height: 24),
+              _SectionTitle(
+                title: 'Durée',
+                subtitle: _isGuided
+                    ? 'Le minuteur enchaîne ${widget.pumpingPlan.preparation.inMinutes} min de préparation puis ${widget.pumpingPlan.pumping.inMinutes} min de tirage, avec annonces vocales.'
+                    : 'Lancez le minuteur, ou ajustez la durée manuellement.',
+              ),
+              const SizedBox(height: 12),
+              Card(
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(24),
                 ),
-                const SizedBox(height: 12),
-                SegmentedButton<BreastSide>(
-                  segments: BreastSide.values
-                      .map(
-                        (side) =>
-                            ButtonSegment(value: side, label: Text(side.label)),
-                      )
-                      .toList(),
-                  selected: {_side},
-                  onSelectionChanged: (selection) =>
-                      setState(() => _side = selection.first),
-                ),
-                const SizedBox(height: 24),
-                _SectionTitle(
-                  title: 'Durée',
-                  subtitle: _isGuided
-                      ? 'Le minuteur enchaîne ${widget.pumpingPlan.preparation.inMinutes} min de préparation puis ${widget.pumpingPlan.pumping.inMinutes} min de tirage, avec annonces vocales.'
-                      : 'Lancez le minuteur, ou ajustez la durée manuellement.',
-                ),
-                const SizedBox(height: 12),
-                Card(
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(24),
-                  ),
-                  child: Padding(
-                    padding: const EdgeInsets.all(20),
-                    child: Column(
-                      children: [
-                        if (progress != null) ...[
-                          _GuidedStatus(progress: progress),
-                          const SizedBox(height: 16),
-                        ] else
-                          Text(
-                            _formatClock(_currentDuration),
-                            style: Theme.of(context).textTheme.displaySmall
-                                ?.copyWith(
-                                  fontFeatures: const [],
-                                  fontWeight: FontWeight.w700,
-                                  fontFamily: 'monospace',
-                                ),
-                          ),
+                child: Padding(
+                  padding: const EdgeInsets.all(20),
+                  child: Column(
+                    children: [
+                      if (progress != null) ...[
+                        _GuidedStatus(progress: progress),
                         const SizedBox(height: 16),
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            FilledButton.icon(
-                              onPressed: _running ? _stopTimer : _startTimer,
-                              icon: Icon(
-                                _running
-                                    ? Icons.stop_rounded
-                                    : Icons.play_arrow_rounded,
+                      ] else
+                        Text(
+                          _formatClock(_currentDuration),
+                          style: Theme.of(context).textTheme.displaySmall
+                              ?.copyWith(
+                                fontFeatures: const [],
+                                fontWeight: FontWeight.w700,
+                                fontFamily: 'monospace',
                               ),
-                              label: Text(_running ? 'Arrêter' : 'Démarrer'),
-                              style: FilledButton.styleFrom(
-                                backgroundColor: _running
-                                    ? Theme.of(context).colorScheme.error
-                                    : null,
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            IconButton.outlined(
-                              tooltip: 'Modifier la durée',
-                              onPressed: _running ? null : _editDuration,
-                              icon: const Icon(Icons.edit_rounded),
-                            ),
-                          ],
                         ),
-                        if (_running) ...[
-                          const SizedBox(height: 8),
-                          Text(
-                            'Le minuteur est en cours.',
-                            style: Theme.of(context).textTheme.bodySmall,
+                      const SizedBox(height: 16),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          FilledButton.icon(
+                            onPressed: _running ? _stopTimer : _startTimer,
+                            icon: Icon(
+                              _running
+                                  ? Icons.stop_rounded
+                                  : Icons.play_arrow_rounded,
+                            ),
+                            label: Text(_running ? 'Arrêter' : 'Démarrer'),
+                            style: FilledButton.styleFrom(
+                              backgroundColor: _running
+                                  ? Theme.of(context).colorScheme.error
+                                  : null,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          IconButton.outlined(
+                            tooltip: 'Modifier la durée',
+                            onPressed: _running ? null : _editDuration,
+                            icon: const Icon(Icons.edit_rounded),
                           ),
                         ],
-                      ],
-                    ),
-                  ),
-                ),
-              ],
-              if (widget.type == BabyEventType.bottle) ...[
-                const _SectionTitle(
-                  title: 'Quantité bue',
-                  subtitle: 'En millilitres (mL)',
-                ),
-                const SizedBox(height: 12),
-                DropdownButtonFormField<int?>(
-                  initialValue: _amountMl,
-                  decoration: const InputDecoration(
-                    labelText: 'Quantité',
-                    prefixIcon: Icon(Icons.local_drink_outlined),
-                  ),
-                  items: [
-                    const DropdownMenuItem<int?>(
-                      value: null,
-                      child: Text('N/A'),
-                    ),
-                    for (var ml = 10; ml <= 300; ml += 10)
-                      DropdownMenuItem<int?>(value: ml, child: Text('$ml mL')),
-                  ],
-                  onChanged: (value) => setState(() => _amountMl = value),
-                ),
-              ],
-              if (_isMeasurement) ...[
-                const _SectionTitle(
-                  title: 'Mesure',
-                  subtitle: 'La mesure sera datée à l’heure de saisie.',
-                ),
-                const SizedBox(height: 12),
-                Form(
-                  key: _formKey,
-                  child: TextFormField(
-                    controller: _measurementController,
-                    autofocus: true,
-                    keyboardType: const TextInputType.numberWithOptions(
-                      decimal: true,
-                    ),
-                    inputFormatters: [
-                      FilteringTextInputFormatter.allow(RegExp(r'[0-9,.]')),
-                    ],
-                    decoration: InputDecoration(
-                      labelText: widget.type == BabyEventType.weight
-                          ? 'Poids'
-                          : 'Taille',
-                      suffixText: widget.type == BabyEventType.weight
-                          ? 'kg'
-                          : 'cm',
-                      prefixIcon: Icon(
-                        widget.type == BabyEventType.weight
-                            ? Icons.monitor_weight_outlined
-                            : Icons.height_rounded,
                       ),
-                    ),
-                    validator: (value) {
-                      final number = double.tryParse(
-                        (value ?? '').replaceAll(',', '.'),
-                      );
-                      if (number == null || number <= 0) {
-                        return 'Saisissez une valeur valide.';
-                      }
-                      if (widget.type == BabyEventType.weight && number > 100) {
-                        return 'Le poids semble trop élevé.';
-                      }
-                      if (widget.type == BabyEventType.height &&
-                          (number > 250 || number != number.roundToDouble())) {
-                        return 'Saisissez une taille en centimètres entiers.';
-                      }
-                      if (widget.type == BabyEventType.weight &&
-                          (number * 100).roundToDouble() != number * 100) {
-                        return 'Utilisez au maximum deux décimales.';
-                      }
-                      return null;
-                    },
-                  ),
-                ),
-              ],
-              const SizedBox(height: 28),
-              FilledButton.icon(
-                onPressed: _running ? null : _save,
-                icon: const Icon(Icons.check_rounded),
-                label: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 13),
-                  child: Text(
-                    _running
-                        ? 'Arrêtez le minuteur pour valider'
-                        : 'Valider et ouvrir le journal',
+                      if (_running) ...[
+                        const SizedBox(height: 8),
+                        Text(
+                          _guidedStart != null
+                              ? 'Vous pouvez quitter cet écran : le minuteur et les annonces continuent.'
+                              : 'Le minuteur est en cours.',
+                          textAlign: TextAlign.center,
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                      ],
+                    ],
                   ),
                 ),
               ),
             ],
-          ),
+            if (widget.type == BabyEventType.bottle) ...[
+              const _SectionTitle(
+                title: 'Quantité bue',
+                subtitle: 'En millilitres (mL)',
+              ),
+              const SizedBox(height: 12),
+              DropdownButtonFormField<int?>(
+                initialValue: _amountMl,
+                decoration: const InputDecoration(
+                  labelText: 'Quantité',
+                  prefixIcon: Icon(Icons.local_drink_outlined),
+                ),
+                items: [
+                  const DropdownMenuItem<int?>(value: null, child: Text('N/A')),
+                  for (var ml = 10; ml <= 300; ml += 10)
+                    DropdownMenuItem<int?>(value: ml, child: Text('$ml mL')),
+                ],
+                onChanged: (value) => setState(() => _amountMl = value),
+              ),
+            ],
+            if (_isMeasurement) ...[
+              const _SectionTitle(
+                title: 'Mesure',
+                subtitle: 'La mesure sera datée à l’heure de saisie.',
+              ),
+              const SizedBox(height: 12),
+              Form(
+                key: _formKey,
+                child: TextFormField(
+                  controller: _measurementController,
+                  autofocus: true,
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                  ),
+                  inputFormatters: [
+                    FilteringTextInputFormatter.allow(RegExp(r'[0-9,.]')),
+                  ],
+                  decoration: InputDecoration(
+                    labelText: widget.type == BabyEventType.weight
+                        ? 'Poids'
+                        : 'Taille',
+                    suffixText: widget.type == BabyEventType.weight
+                        ? 'kg'
+                        : 'cm',
+                    prefixIcon: Icon(
+                      widget.type == BabyEventType.weight
+                          ? Icons.monitor_weight_outlined
+                          : Icons.height_rounded,
+                    ),
+                  ),
+                  validator: (value) {
+                    final number = double.tryParse(
+                      (value ?? '').replaceAll(',', '.'),
+                    );
+                    if (number == null || number <= 0) {
+                      return 'Saisissez une valeur valide.';
+                    }
+                    if (widget.type == BabyEventType.weight && number > 100) {
+                      return 'Le poids semble trop élevé.';
+                    }
+                    if (widget.type == BabyEventType.height &&
+                        (number > 250 || number != number.roundToDouble())) {
+                      return 'Saisissez une taille en centimètres entiers.';
+                    }
+                    if (widget.type == BabyEventType.weight &&
+                        (number * 100).roundToDouble() != number * 100) {
+                      return 'Utilisez au maximum deux décimales.';
+                    }
+                    return null;
+                  },
+                ),
+              ),
+            ],
+            const SizedBox(height: 28),
+            FilledButton.icon(
+              onPressed: _running ? null : _save,
+              icon: const Icon(Icons.check_rounded),
+              label: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 13),
+                child: Text(
+                  _running
+                      ? 'Arrêtez le minuteur pour valider'
+                      : 'Valider et ouvrir le journal',
+                ),
+              ),
+            ),
+          ],
         ),
       ),
     );

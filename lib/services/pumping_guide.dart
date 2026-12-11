@@ -60,36 +60,58 @@ class PumpingProgress {
   bool get halfwayPassed => pumpingElapsed >= plan.halfway;
 }
 
+/// Séance guidée mémorisée : elle continue quand on quitte l'écran.
+class PumpingSession {
+  const PumpingSession({required this.startedAt, this.babyId, this.sideName});
+
+  final DateTime startedAt;
+  final String? babyId;
+  final String? sideName;
+}
+
 /// Lance et mémorise une séance guidée, et confie les alertes à Android.
 class PumpingGuide {
   const PumpingGuide();
 
   static const _channel = MethodChannel('biberon/pumping');
   static const _storageKey = 'pumping_guided_started_at';
+  static const _babyKey = 'pumping_guided_baby';
+  static const _sideKey = 'pumping_guided_side';
 
   /// Au-delà, une séance oubliée n'est plus reprise.
   static const _resumeWindow = Duration(hours: 2);
 
-  Future<DateTime?> activeSession() async {
+  Future<PumpingSession?> activeSession() async {
     try {
       final preferences = await SharedPreferences.getInstance();
       final millis = preferences.getInt(_storageKey);
       if (millis == null) return null;
       final startedAt = DateTime.fromMillisecondsSinceEpoch(millis);
       if (DateTime.now().difference(startedAt) > _resumeWindow) {
-        await preferences.remove(_storageKey);
+        await forget();
         return null;
       }
-      return startedAt;
+      return PumpingSession(
+        startedAt: startedAt,
+        babyId: preferences.getString(_babyKey),
+        sideName: preferences.getString(_sideKey),
+      );
     } catch (_) {
       return null;
     }
   }
 
-  Future<void> start(DateTime startedAt, PumpingPlan plan) async {
+  Future<void> start(
+    DateTime startedAt,
+    PumpingPlan plan, {
+    String? babyId,
+    String? sideName,
+  }) async {
     try {
       final preferences = await SharedPreferences.getInstance();
       await preferences.setInt(_storageKey, startedAt.millisecondsSinceEpoch);
+      if (babyId != null) await preferences.setString(_babyKey, babyId);
+      if (sideName != null) await preferences.setString(_sideKey, sideName);
     } catch (_) {}
     await _invoke('schedule', {
       'startMillis': startedAt.millisecondsSinceEpoch,
@@ -99,11 +121,22 @@ class PumpingGuide {
     });
   }
 
-  /// Oublie la séance terminée sans annuler les alertes encore à venir.
+  Future<void> updateSide(String sideName) async {
+    try {
+      final preferences = await SharedPreferences.getInstance();
+      if (preferences.containsKey(_storageKey)) {
+        await preferences.setString(_sideKey, sideName);
+      }
+    } catch (_) {}
+  }
+
+  /// Oublie la séance (une fois validée) sans annuler d'alerte à venir.
   Future<void> forget() async {
     try {
       final preferences = await SharedPreferences.getInstance();
       await preferences.remove(_storageKey);
+      await preferences.remove(_babyKey);
+      await preferences.remove(_sideKey);
     } catch (_) {}
   }
 

@@ -5,19 +5,33 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 class _FakeGuide extends PumpingGuide {
-  _FakeGuide({this.active});
+  _FakeGuide({this.active, this.babyId, this.sideName});
 
   DateTime? active;
+  String? babyId;
+  String? sideName;
   final calls = <String>[];
 
   @override
-  Future<DateTime?> activeSession() async => active;
+  Future<PumpingSession?> activeSession() async => active == null
+      ? null
+      : PumpingSession(startedAt: active!, babyId: babyId, sideName: sideName);
 
   @override
-  Future<void> start(DateTime startedAt, PumpingPlan plan) async {
+  Future<void> start(
+    DateTime startedAt,
+    PumpingPlan plan, {
+    String? babyId,
+    String? sideName,
+  }) async {
     active = startedAt;
+    this.babyId = babyId;
+    this.sideName = sideName;
     calls.add('start');
   }
+
+  @override
+  Future<void> updateSide(String sideName) async => this.sideName = sideName;
 
   @override
   Future<void> forget() async {
@@ -139,8 +153,10 @@ void main() {
 
     await _wait(tester, 2200);
     expect(find.textContaining('Étape'), findsNothing);
-    expect(guide.calls, containsAll(['forget', 'screen:false']));
+    expect(guide.calls, contains('screen:false'));
     expect(guide.calls, isNot(contains('cancel')));
+    // La séance reste mémorisée tant qu'elle n'est pas validée.
+    expect(guide.calls, isNot(contains('forget')));
     await tester.pumpAndSettle(const Duration(seconds: 5));
 
     await tester.ensureVisible(find.text('Valider et ouvrir le journal'));
@@ -149,13 +165,18 @@ void main() {
     await tester.pumpAndSettle();
     expect(saved, isNotNull);
     expect(saved!.durationSeconds, 2);
+    expect(guide.calls, contains('forget'));
   });
 
   testWidgets('reprend une séance terminée pendant que l’app était fermée', (
     tester,
   ) async {
     final startedAt = DateTime.now().subtract(const Duration(minutes: 30));
-    final guide = _FakeGuide(active: startedAt);
+    final guide = _FakeGuide(
+      active: startedAt,
+      babyId: 'baby-1',
+      sideName: 'right',
+    );
     BabyEvent? saved;
     await _openEditor(tester, guide, const PumpingPlan(), (e) => saved = e);
     await tester.pumpAndSettle(const Duration(seconds: 5));
@@ -167,22 +188,34 @@ void main() {
     await tester.pumpAndSettle();
     expect(saved!.durationSeconds, 20 * 60);
     expect(saved!.startedAt, startedAt.add(const Duration(minutes: 2)));
+    expect(saved!.breastSide, BreastSide.right);
   });
 
-  testWidgets('quitter pendant le tirage demande confirmation et annule', (
-    tester,
-  ) async {
+  testWidgets('quitter l’écran laisse le minuteur continuer', (tester) async {
     final guide = _FakeGuide();
-    await _openEditor(tester, guide, const PumpingPlan(), (_) {});
+    BabyEvent? saved;
+    await _openEditor(tester, guide, const PumpingPlan(), (e) => saved = e);
     await tester.tap(find.text('Démarrer'));
     await tester.pump();
 
     await tester.pageBack();
     await tester.pumpAndSettle();
-    expect(find.text('Abandonner le tirage ?'), findsOneWidget);
-    await tester.tap(find.text('Abandonner'));
-    await tester.pumpAndSettle();
-    expect(guide.calls, contains('cancel'));
     expect(find.text('open'), findsOneWidget);
+    expect(saved, isNull);
+    expect(guide.calls, isNot(contains('cancel')));
+    expect(guide.active, isNotNull);
+
+    // En revenant, la séance reprend là où elle en est.
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle(const Duration(seconds: 1));
+    expect(find.text('Étape 1/2 · Préparation'), findsOneWidget);
+  });
+
+  testWidgets('ne reprend pas la séance d’un autre enfant', (tester) async {
+    final guide = _FakeGuide(active: DateTime.now(), babyId: 'baby-2');
+    await _openEditor(tester, guide, const PumpingPlan(), (_) {});
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.textContaining('Étape'), findsNothing);
+    expect(find.text('Démarrer'), findsOneWidget);
   });
 }
