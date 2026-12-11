@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -7,6 +8,7 @@ import 'package:flutter/material.dart';
 import '../models/baby.dart';
 import '../models/baby_event.dart';
 import '../services/baby_repository.dart';
+import '../services/pumping_guide.dart';
 import '../services/update_checker.dart';
 import 'baby_form_page.dart';
 import 'event_editor_page.dart';
@@ -17,8 +19,11 @@ class HomePage extends StatefulWidget {
     required this.repository,
     required this.updateChannel,
     required this.onUpdateChannelChanged,
+    this.pumpingGuide = const PumpingGuide(),
     super.key,
   });
+
+  final PumpingGuide pumpingGuide;
 
   final BabyRepository repository;
   final UpdateChannel updateChannel;
@@ -33,6 +38,18 @@ class _HomePageState extends State<HomePage> {
   BabyEventType? _journalFilter;
   int _journalRevision = 0;
   bool _isBackupBusy = false;
+  PumpingSession? _pumpingSession;
+
+  @override
+  void initState() {
+    super.initState();
+    _refreshPumpingSession();
+  }
+
+  Future<void> _refreshPumpingSession() async {
+    final session = await widget.pumpingGuide.activeSession();
+    if (mounted) setState(() => _pumpingSession = session);
+  }
 
   Baby? get _activeBaby => widget.repository.activeBaby;
 
@@ -60,10 +77,15 @@ class _HomePageState extends State<HomePage> {
     if (baby == null) return;
     final result = await Navigator.of(context).push<BabyEvent>(
       MaterialPageRoute(
-        builder: (_) =>
-            EventEditorPage(babyId: baby.id, type: type, event: event),
+        builder: (_) => EventEditorPage(
+          babyId: baby.id,
+          type: type,
+          event: event,
+          pumpingGuide: widget.pumpingGuide,
+        ),
       ),
     );
+    await _refreshPumpingSession();
     if (result == null || !mounted) return;
     await widget.repository.saveEvent(result);
     if (!mounted) return;
@@ -284,23 +306,36 @@ class _HomePageState extends State<HomePage> {
           const SizedBox(width: 8),
         ],
       ),
-      body: IndexedStack(
-        index: _tab,
+      body: Column(
         children: [
-          TodayPage(
-            baby: baby,
-            events: events,
-            onAddEvent: (type) => _openEvent(type),
-            onOpenJournal: () => setState(() => _tab = 1),
-          ),
-          JournalPage(
-            key: ValueKey(
-              '${baby.id}-${_journalFilter?.name}-$_journalRevision',
+          if (_pumpingSession != null &&
+              (_pumpingSession!.babyId == null ||
+                  _pumpingSession!.babyId == baby.id))
+            ActivePumpingBanner(
+              session: _pumpingSession!,
+              onTap: () => _openEvent(BabyEventType.pumping),
             ),
-            events: events,
-            initialFilter: _journalFilter,
-            onEdit: (event) => _openEvent(event.type, event: event),
-            onDelete: _deleteEvent,
+          Expanded(
+            child: IndexedStack(
+              index: _tab,
+              children: [
+                TodayPage(
+                  baby: baby,
+                  events: events,
+                  onAddEvent: (type) => _openEvent(type),
+                  onOpenJournal: () => setState(() => _tab = 1),
+                ),
+                JournalPage(
+                  key: ValueKey(
+                    '${baby.id}-${_journalFilter?.name}-$_journalRevision',
+                  ),
+                  events: events,
+                  initialFilter: _journalFilter,
+                  onEdit: (event) => _openEvent(event.type, event: event),
+                  onDelete: _deleteEvent,
+                ),
+              ],
+            ),
           ),
         ],
       ),
@@ -597,6 +632,113 @@ class _EventActionCard extends StatelessWidget {
                   ),
                   const Icon(Icons.add_circle_outline_rounded, size: 20),
                 ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Rappel du tirage guidé en cours, visible partout dans l'application.
+class ActivePumpingBanner extends StatefulWidget {
+  const ActivePumpingBanner({
+    required this.session,
+    required this.onTap,
+    this.plan = const PumpingPlan(),
+    super.key,
+  });
+
+  final PumpingSession session;
+  final VoidCallback onTap;
+  final PumpingPlan plan;
+
+  @override
+  State<ActivePumpingBanner> createState() => _ActivePumpingBannerState();
+}
+
+class _ActivePumpingBannerState extends State<ActivePumpingBanner> {
+  Timer? _ticker;
+
+  @override
+  void initState() {
+    super.initState();
+    _ticker = Timer.periodic(
+      const Duration(seconds: 1),
+      (_) => mounted ? setState(() {}) : null,
+    );
+  }
+
+  @override
+  void dispose() {
+    _ticker?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final progress = PumpingProgress(
+      widget.plan,
+      widget.session.startedAt,
+      DateTime.now(),
+    );
+    final remaining = progress.remainingInPhase;
+    String clock(Duration value) {
+      final seconds = (value.inMilliseconds / 1000).ceil();
+      return '${(seconds ~/ 60).toString().padLeft(2, '0')}:${(seconds % 60).toString().padLeft(2, '0')}';
+    }
+
+    final (title, subtitle) = switch (progress.phase) {
+      PumpingPhase.preparation => (
+        'Préparation au tirage',
+        '${clock(remaining)} avant le tirage',
+      ),
+      PumpingPhase.pumping => (
+        'Tirage en cours',
+        '${clock(remaining)} restantes',
+      ),
+      PumpingPhase.done => ('Tirage terminé', 'Touchez pour valider la séance'),
+    };
+    return Material(
+      color: theme.colorScheme.primaryContainer,
+      child: InkWell(
+        onTap: widget.onTap,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 10, 12, 10),
+          child: Row(
+            children: [
+              Icon(
+                progress.phase == PumpingPhase.done
+                    ? Icons.check_circle_rounded
+                    : Icons.timer_rounded,
+                color: theme.colorScheme.onPrimaryContainer,
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.w700,
+                        color: theme.colorScheme.onPrimaryContainer,
+                      ),
+                    ),
+                    Text(
+                      subtitle,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.onPrimaryContainer,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Icon(
+                Icons.chevron_right_rounded,
+                color: theme.colorScheme.onPrimaryContainer,
               ),
             ],
           ),
