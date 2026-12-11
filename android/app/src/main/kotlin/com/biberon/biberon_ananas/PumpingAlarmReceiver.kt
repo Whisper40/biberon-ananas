@@ -5,7 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.media.AudioManager
 import android.media.RingtoneManager
-import android.media.ToneGenerator
+import android.media.MediaPlayer
 import android.os.SystemClock
 import android.os.Handler
 import android.os.Looper
@@ -73,17 +73,19 @@ class PumpingAlarmReceiver : BroadcastReceiver() {
         // Sécurité : libère toujours le récepteur avant la limite d'Android.
         handler.postDelayed({ finish() }, 9_000)
 
-        // Trois bips courts au volume du réveil, juste avant la voix.
-        val beepsEnd = SystemClock.uptimeMillis() + BEEP_COUNT * BEEP_PERIOD_MS + 150
+        // Court chant d'oiseau (2 s) au volume du réveil, juste avant la voix.
+        val chimeEnd = SystemClock.uptimeMillis() + CHIME_DURATION_MS
         try {
-            val tone = ToneGenerator(AudioManager.STREAM_ALARM, ToneGenerator.MAX_VOLUME)
-            repeat(BEEP_COUNT) { index ->
-                handler.postDelayed(
-                    { tone.startTone(ToneGenerator.TONE_PROP_BEEP, BEEP_DURATION_MS) },
-                    index * BEEP_PERIOD_MS,
-                )
+            val audio = context.getSystemService(AudioManager::class.java)
+            MediaPlayer.create(
+                context,
+                R.raw.pumping_birdsong,
+                PumpingAlarms.chimeAudioAttributes,
+                audio.generateAudioSessionId(),
+            )?.apply {
+                setOnCompletionListener { it.release() }
+                start()
             }
-            handler.postDelayed({ tone.release() }, BEEP_COUNT * BEEP_PERIOD_MS + 100)
         } catch (_: Exception) {
         }
 
@@ -110,7 +112,7 @@ class PumpingAlarmReceiver : BroadcastReceiver() {
                     finish()
                 }
             })
-            val delay = (beepsEnd - SystemClock.uptimeMillis()).coerceAtLeast(0)
+            val delay = (chimeEnd - SystemClock.uptimeMillis()).coerceAtLeast(0)
             handler.postDelayed({
                 val result = engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, "pumping")
                 if (result != TextToSpeech.SUCCESS) {
@@ -122,8 +124,6 @@ class PumpingAlarmReceiver : BroadcastReceiver() {
     }
 
     private companion object {
-        const val BEEP_COUNT = 3
-        const val BEEP_DURATION_MS = 180
-        const val BEEP_PERIOD_MS = 320L
+        const val CHIME_DURATION_MS = 2_100L
     }
 }
