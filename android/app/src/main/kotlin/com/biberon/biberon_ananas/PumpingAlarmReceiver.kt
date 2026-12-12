@@ -20,6 +20,9 @@ class PumpingAlarmReceiver : BroadcastReceiver() {
         val appContext = context.applicationContext
         val step = intent.getStringExtra(PumpingAlarms.EXTRA_STEP) ?: return
         val phaseEnd = intent.getLongExtra(PumpingAlarms.EXTRA_PHASE_END, 0L)
+        val pumpingMinutes = intent.getIntExtra(PumpingAlarms.EXTRA_PUMPING_MINUTES, 20)
+        val halfwayMinutes = intent.getIntExtra(PumpingAlarms.EXTRA_HALFWAY_MINUTES, 10)
+        val remainingMinutes = pumpingMinutes - halfwayMinutes
         PumpingAlarms.ensureChannels(appContext)
         PumpingAlarms.ensureAlarmVolume(appContext)
 
@@ -27,19 +30,23 @@ class PumpingAlarmReceiver : BroadcastReceiver() {
         when (step) {
             PumpingAlarms.STEP_PREPARATION_DONE -> {
                 speech = "Préparation terminée. Lancez le tirage."
-                PumpingAlarms.showAlert(appContext, "Préparation terminée", "Lancez le tirage : 20 minutes.")
+                PumpingAlarms.showAlert(appContext, "Préparation terminée", "Lancez le tirage : $pumpingMinutes minutes.")
                 if (phaseEnd > System.currentTimeMillis()) {
                     PumpingAlarms.showProgress(appContext, "Tirage en cours", "Arrêt automatique à la fin.", phaseEnd)
                 }
             }
             PumpingAlarms.STEP_HALFWAY -> {
-                speech = "Dix minutes écoulées. Encore dix minutes."
-                PumpingAlarms.showAlert(appContext, "10 minutes écoulées", "Encore 10 minutes de tirage.")
+                speech = "$halfwayMinutes minutes écoulées. Encore $remainingMinutes minutes."
+                PumpingAlarms.showAlert(
+                    appContext,
+                    "$halfwayMinutes minutes écoulées",
+                    "Encore $remainingMinutes minutes de tirage.",
+                )
             }
             PumpingAlarms.STEP_DONE -> {
                 speech = "Tirage terminé."
                 PumpingAlarms.cancelProgress(appContext)
-                PumpingAlarms.showAlert(appContext, "Tirage terminé", "20 minutes de tirage. Pensez à valider la séance.")
+                PumpingAlarms.showAlert(appContext, "Tirage terminé", "$pumpingMinutes minutes de tirage. Pensez à valider la séance.")
             }
             else -> return
         }

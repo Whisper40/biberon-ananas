@@ -12,7 +12,7 @@ class EventEditorPage extends StatefulWidget {
     required this.type,
     this.event,
     this.pumpingGuide = const PumpingGuide(),
-    this.pumpingPlan = const PumpingPlan(),
+    this.pumpingPlanFor = PumpingPlan.forStart,
     super.key,
   });
 
@@ -20,7 +20,9 @@ class EventEditorPage extends StatefulWidget {
   final BabyEventType type;
   final BabyEvent? event;
   final PumpingGuide pumpingGuide;
-  final PumpingPlan pumpingPlan;
+
+  /// Déroulé du tirage selon l'heure de lancement (plus court la nuit).
+  final PumpingPlan Function(DateTime startedAt) pumpingPlanFor;
 
   @override
   State<EventEditorPage> createState() => _EventEditorPageState();
@@ -32,6 +34,7 @@ class _EventEditorPageState extends State<EventEditorPage> {
   late DateTime _startedAt;
   late BreastSide _side;
   late int? _amountMl;
+  late DiaperKind _diaperKind;
   late int _durationSeconds;
   int _durationBase = 0;
   Stopwatch? _stopwatch;
@@ -46,7 +49,11 @@ class _EventEditorPageState extends State<EventEditorPage> {
   bool get _isGuided => widget.type == BabyEventType.pumping;
   PumpingProgress? get _progress => _guidedStart == null
       ? null
-      : PumpingProgress(widget.pumpingPlan, _guidedStart!, DateTime.now());
+      : PumpingProgress(
+          widget.pumpingPlanFor(_guidedStart!),
+          _guidedStart!,
+          DateTime.now(),
+        );
 
   bool get _isTimed =>
       widget.type == BabyEventType.breastfeeding ||
@@ -62,6 +69,7 @@ class _EventEditorPageState extends State<EventEditorPage> {
     _startedAt = existing?.startedAt ?? DateTime.now();
     _side = existing?.breastSide ?? BreastSide.left;
     _amountMl = existing?.amountMl;
+    _diaperKind = existing?.diaperKind ?? DiaperKind.pee;
     _durationSeconds = existing?.durationSeconds ?? 0;
     _measurementController = TextEditingController(
       text: existing?.measurement == null
@@ -140,7 +148,7 @@ class _EventEditorPageState extends State<EventEditorPage> {
     _sessionOwned = true;
     widget.pumpingGuide.start(
       startedAt,
-      widget.pumpingPlan,
+      widget.pumpingPlanFor(startedAt),
       babyId: widget.babyId,
       sideName: _side.name,
     );
@@ -327,6 +335,7 @@ class _EventEditorPageState extends State<EventEditorPage> {
       durationSeconds: _isTimed ? _durationSeconds : null,
       breastSide: _isTimed ? _side : null,
       amountMl: widget.type == BabyEventType.bottle ? _amountMl : null,
+      diaperKind: widget.type == BabyEventType.diaper ? _diaperKind : null,
       measurement: _isMeasurement
           ? double.parse(_measurementController.text.replaceAll(',', '.'))
           : null,
@@ -380,7 +389,7 @@ class _EventEditorPageState extends State<EventEditorPage> {
               _SectionTitle(
                 title: 'Durée',
                 subtitle: _isGuided
-                    ? 'Le minuteur enchaîne ${widget.pumpingPlan.preparation.inMinutes} min de préparation puis ${widget.pumpingPlan.pumping.inMinutes} min de tirage, avec annonces vocales.'
+                    ? _guidedDescription(widget.pumpingPlanFor(DateTime.now()))
                     : 'Lancez le minuteur, ou ajustez la durée manuellement.',
               ),
               const SizedBox(height: 12),
@@ -444,6 +453,24 @@ class _EventEditorPageState extends State<EventEditorPage> {
                     ],
                   ),
                 ),
+              ),
+            ],
+            if (widget.type == BabyEventType.diaper) ...[
+              const _SectionTitle(
+                title: 'Contenu de la couche',
+                subtitle: 'Choisissez ce que contenait la couche.',
+              ),
+              const SizedBox(height: 12),
+              SegmentedButton<DiaperKind>(
+                segments: DiaperKind.values
+                    .map(
+                      (kind) =>
+                          ButtonSegment(value: kind, label: Text(kind.label)),
+                    )
+                    .toList(),
+                selected: {_diaperKind},
+                onSelectionChanged: (selection) =>
+                    setState(() => _diaperKind = selection.first),
               ),
             ],
             if (widget.type == BabyEventType.bottle) ...[
@@ -553,11 +580,10 @@ class _GuidedStatus extends StatelessWidget {
     final String hint;
     if (preparing) {
       hint = 'Le tirage démarrera automatiquement.';
-    } else if (progress.halfwayPassed) {
-      hint =
-          '${plan.halfway.inMinutes} min écoulées · arrêt automatique à la fin.';
+    } else if (plan.halfway == null || progress.halfwayPassed) {
+      hint = 'Arrêt automatique à la fin.';
     } else {
-      hint = 'Annonce vocale à ${plan.halfway.inMinutes} min.';
+      hint = 'Annonce à ${plan.halfway!.inMinutes} min.';
     }
     return Column(
       children: [
@@ -644,6 +670,13 @@ class _SectionTitle extends StatelessWidget {
       ),
     ],
   );
+}
+
+String _guidedDescription(PumpingPlan plan) {
+  final base =
+      'Le minuteur enchaîne ${plan.preparation.inMinutes} min de préparation puis ${plan.pumping.inMinutes} min de tirage, avec annonces vocales';
+  if (plan.halfway == null) return '$base. Tirage de nuit (1 h - 6 h).';
+  return '$base, dont une à ${plan.halfway!.inMinutes} min. La nuit (1 h - 6 h), le tirage dure 10 min.';
 }
 
 String _formatClock(int seconds) {

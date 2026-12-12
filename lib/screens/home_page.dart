@@ -599,6 +599,10 @@ class _EventActionCard extends StatelessWidget {
         Icons.water_drop_rounded,
         const Color(0xFFE8E2FF),
       ),
+      BabyEventType.diaper => (
+        Icons.baby_changing_station_rounded,
+        const Color(0xFFFFF4C7),
+      ),
       BabyEventType.weight => (
         Icons.monitor_weight_rounded,
         const Color(0xFFFFEBCD),
@@ -646,13 +650,11 @@ class ActivePumpingBanner extends StatefulWidget {
   const ActivePumpingBanner({
     required this.session,
     required this.onTap,
-    this.plan = const PumpingPlan(),
     super.key,
   });
 
   final PumpingSession session;
   final VoidCallback onTap;
-  final PumpingPlan plan;
 
   @override
   State<ActivePumpingBanner> createState() => _ActivePumpingBannerState();
@@ -680,7 +682,7 @@ class _ActivePumpingBannerState extends State<ActivePumpingBanner> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final progress = PumpingProgress(
-      widget.plan,
+      PumpingPlan.forStart(widget.session.startedAt),
       widget.session.startedAt,
       DateTime.now(),
     );

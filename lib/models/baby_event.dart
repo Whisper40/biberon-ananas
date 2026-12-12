@@ -2,6 +2,7 @@ enum BabyEventType {
   breastfeeding('Allaitement'),
   bottle('Biberon'),
   pumping('Tirage de lait'),
+  diaper('Couche'),
   weight('Poids'),
   height('Taille');
 
@@ -33,6 +34,23 @@ enum BreastSide {
         );
 }
 
+enum DiaperKind {
+  pee('Pipi'),
+  poo('Caca'),
+  both('Pipi + Caca');
+
+  const DiaperKind(this.label);
+
+  final String label;
+
+  static DiaperKind? fromJson(Object? value) => value == null
+      ? null
+      : DiaperKind.values.cast<DiaperKind?>().firstWhere(
+          (kind) => kind?.name == value,
+          orElse: () => null,
+        );
+}
+
 class BabyEvent {
   const BabyEvent({
     required this.id,
@@ -44,6 +62,7 @@ class BabyEvent {
     this.breastSide,
     this.amountMl,
     this.measurement,
+    this.diaperKind,
   });
 
   final String id;
@@ -55,6 +74,7 @@ class BabyEvent {
   final BreastSide? breastSide;
   final int? amountMl;
   final double? measurement;
+  final DiaperKind? diaperKind;
 
   Map<String, Object?> toJson() => {
     'id': id,
@@ -66,6 +86,7 @@ class BabyEvent {
     'breastSide': breastSide?.name,
     'amountMl': amountMl,
     'measurement': measurement,
+    'diaperKind': diaperKind?.name,
   };
 
   factory BabyEvent.fromJson(Map<String, dynamic> json) => BabyEvent(
@@ -78,5 +99,6 @@ class BabyEvent {
     breastSide: BreastSide.fromJson(json['breastSide']),
     amountMl: (json['amountMl'] as num?)?.toInt(),
     measurement: (json['measurement'] as num?)?.toDouble(),
+    diaperKind: DiaperKind.fromJson(json['diaperKind']),
   );
 }
