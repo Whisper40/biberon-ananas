@@ -187,6 +187,7 @@ class _EventTile extends StatelessWidget {
         '${event.breastSide?.label ?? 'Sein non précisé'} · ${_durationLabel(event.durationSeconds ?? 0)}',
       BabyEventType.bottle =>
         event.amountMl == null ? 'Quantité : N/A' : '${event.amountMl} mL',
+      BabyEventType.diaper => event.diaperKind?.label ?? 'Couche',
       BabyEventType.weight =>
         '${event.measurement?.toStringAsFixed(2).replaceAll('.', ',') ?? '—'} kg',
       BabyEventType.height =>
@@ -204,6 +205,10 @@ class _EventTile extends StatelessWidget {
       BabyEventType.pumping => (
         Icons.water_drop_rounded,
         const Color(0xFFE8E2FF),
+      ),
+      BabyEventType.diaper => (
+        Icons.baby_changing_station_rounded,
+        const Color(0xFFFFF4C7),
       ),
       BabyEventType.weight => (
         Icons.monitor_weight_rounded,

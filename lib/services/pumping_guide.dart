@@ -9,9 +9,23 @@ class PumpingPlan {
     this.halfway = const Duration(minutes: 10),
   });
 
+  /// Tirage de nuit : 10 min, sans annonce intermédiaire.
+  static const night = PumpingPlan(
+    pumping: Duration(minutes: 10),
+    halfway: null,
+  );
+
+  /// Entre 1 h et 6 h du matin, le tirage dure 10 min au lieu de 20.
+  static PumpingPlan forStart(DateTime startedAt) =>
+      isNight(startedAt) ? night : const PumpingPlan();
+
+  static bool isNight(DateTime time) => time.hour >= 1 && time.hour < 6;
+
   final Duration preparation;
   final Duration pumping;
-  final Duration halfway;
+
+  /// Annonce intermédiaire (chant d'oiseau et voix), ou aucune.
+  final Duration? halfway;
 
   Duration get total => preparation + pumping;
 }
@@ -57,7 +71,8 @@ class PumpingProgress {
     PumpingPhase.done => 1,
   };
 
-  bool get halfwayPassed => pumpingElapsed >= plan.halfway;
+  bool get halfwayPassed =>
+      plan.halfway != null && pumpingElapsed >= plan.halfway!;
 }
 
 /// Séance guidée mémorisée : elle continue quand on quitte l'écran.
@@ -117,7 +132,7 @@ class PumpingGuide {
       'startMillis': startedAt.millisecondsSinceEpoch,
       'preparationMillis': plan.preparation.inMilliseconds,
       'pumpingMillis': plan.pumping.inMilliseconds,
-      'halfwayMillis': plan.halfway.inMilliseconds,
+      'halfwayMillis': plan.halfway?.inMilliseconds ?? 0,
     });
   }
 

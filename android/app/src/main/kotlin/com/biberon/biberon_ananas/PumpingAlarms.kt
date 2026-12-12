@@ -22,6 +22,8 @@ object PumpingAlarms {
     const val PROGRESS_NOTIFICATION_ID = 4202
     const val EXTRA_STEP = "step"
     const val EXTRA_PHASE_END = "phase_end"
+    const val EXTRA_PUMPING_MINUTES = "pumping_minutes"
+    const val EXTRA_HALFWAY_MINUTES = "halfway_minutes"
 
     const val STEP_PREPARATION_DONE = "preparation_done"
     const val STEP_HALFWAY = "halfway"
@@ -41,14 +43,17 @@ object PumpingAlarms {
         ensureAlarmVolume(context)
         val pumpingStart = startMillis + preparationMillis
         val end = pumpingStart + pumpingMillis
-        val triggers = mapOf(
-            STEP_PREPARATION_DONE to pumpingStart,
-            STEP_HALFWAY to pumpingStart + halfwayMillis,
-            STEP_DONE to end,
-        )
+        val triggers = buildMap {
+            put(STEP_PREPARATION_DONE, pumpingStart)
+            // Pas d'annonce intermédiaire pour un tirage court (nuit).
+            if (halfwayMillis in 1 until pumpingMillis) put(STEP_HALFWAY, pumpingStart + halfwayMillis)
+            put(STEP_DONE, end)
+        }
+        val pumpingMinutes = (pumpingMillis / 60_000L).toInt()
+        val halfwayMinutes = (halfwayMillis / 60_000L).toInt()
         val now = System.currentTimeMillis()
         triggers.forEach { (step, at) ->
-            if (at > now) setAlarm(context, step, at, end)
+            if (at > now) setAlarm(context, step, at, end, pumpingMinutes, halfwayMinutes)
         }
         if (now < pumpingStart) {
             showProgress(context, "Préparation au tirage", "Le tirage démarre automatiquement.", pumpingStart)
@@ -59,13 +64,20 @@ object PumpingAlarms {
 
     fun cancel(context: Context) {
         val alarmManager = context.getSystemService(AlarmManager::class.java)
-        STEPS.forEach { step -> alarmManager.cancel(alarmIntent(context, step, 0L)) }
+        STEPS.forEach { step -> alarmManager.cancel(alarmIntent(context, step, 0L, 0, 0)) }
         notificationManager(context).cancel(PROGRESS_NOTIFICATION_ID)
     }
 
-    private fun setAlarm(context: Context, step: String, at: Long, end: Long) {
+    private fun setAlarm(
+        context: Context,
+        step: String,
+        at: Long,
+        end: Long,
+        pumpingMinutes: Int,
+        halfwayMinutes: Int,
+    ) {
         val alarmManager = context.getSystemService(AlarmManager::class.java)
-        val operation = alarmIntent(context, step, end)
+        val operation = alarmIntent(context, step, end, pumpingMinutes, halfwayMinutes)
         val exactAllowed = Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
             alarmManager.canScheduleExactAlarms()
         if (exactAllowed) {
@@ -79,11 +91,19 @@ object PumpingAlarms {
         }
     }
 
-    private fun alarmIntent(context: Context, step: String, end: Long): PendingIntent {
+    private fun alarmIntent(
+        context: Context,
+        step: String,
+        end: Long,
+        pumpingMinutes: Int,
+        halfwayMinutes: Int,
+    ): PendingIntent {
         val intent = Intent(context, PumpingAlarmReceiver::class.java)
             .setAction("com.biberon.biberon_ananas.PUMPING_$step")
             .putExtra(EXTRA_STEP, step)
             .putExtra(EXTRA_PHASE_END, end)
+            .putExtra(EXTRA_PUMPING_MINUTES, pumpingMinutes)
+            .putExtra(EXTRA_HALFWAY_MINUTES, halfwayMinutes)
         return PendingIntent.getBroadcast(
             context,
             STEPS.indexOf(step),
@@ -162,12 +182,12 @@ object PumpingAlarms {
         notificationManager(context).notify(ALERT_NOTIFICATION_ID, notification)
     }
 
-    /** Remonte le volume du réveil à 60 % s'il est plus bas, sans jamais le baisser. */
+    /** Remonte le volume du réveil à 80 % s'il est plus bas, sans jamais le baisser. */
     fun ensureAlarmVolume(context: Context) {
         try {
             val audio = context.getSystemService(AudioManager::class.java)
             val max = audio.getStreamMaxVolume(AudioManager.STREAM_ALARM)
-            val target = Math.ceil(max * 0.6).toInt()
+            val target = Math.ceil(max * 0.8).toInt()
             if (audio.getStreamVolume(AudioManager.STREAM_ALARM) < target) {
                 audio.setStreamVolume(AudioManager.STREAM_ALARM, target, 0)
             }

@@ -93,4 +93,41 @@ void main() {
     expect(saved?.measurement, 3.5);
     expect(saved?.startedAt, saved?.createdAt);
   });
+
+  testWidgets('enregistre une couche avec sa catégorie', (tester) async {
+    BabyEvent? saved;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: TextButton(
+              onPressed: () async {
+                saved = await Navigator.of(context).push<BabyEvent>(
+                  MaterialPageRoute(
+                    builder: (_) => const EventEditorPage(
+                      babyId: 'baby-1',
+                      type: BabyEventType.diaper,
+                    ),
+                  ),
+                );
+              },
+              child: const Text('open'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Pipi + Caca'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Valider et ouvrir le journal'));
+    await tester.pumpAndSettle();
+
+    expect(saved!.type, BabyEventType.diaper);
+    expect(saved!.diaperKind, DiaperKind.both);
+    expect(saved!.durationSeconds, isNull);
+    final restored = BabyEvent.fromJson(saved!.toJson());
+    expect(restored.diaperKind, DiaperKind.both);
+  });
 }

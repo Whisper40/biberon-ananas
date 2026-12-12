@@ -68,7 +68,7 @@ Future<void> _openEditor(
                       babyId: 'baby-1',
                       type: BabyEventType.pumping,
                       pumpingGuide: guide,
-                      pumpingPlan: plan,
+                      pumpingPlanFor: (_) => plan,
                     ),
                   ),
                 ),
@@ -117,6 +117,24 @@ void main() {
       expect(progress.pumpingElapsed, const Duration(minutes: 11));
       expect(progress.halfwayPassed, isTrue);
       expect(progress.remainingInPhase, const Duration(minutes: 9));
+    });
+
+    test('tirage de 10 min sans annonce intermédiaire entre 1 h et 6 h', () {
+      expect(
+        PumpingPlan.forStart(DateTime(2026, 12, 12, 0, 59)).pumping,
+        const Duration(minutes: 20),
+      );
+      final night = PumpingPlan.forStart(DateTime(2026, 12, 12, 1));
+      expect(night.pumping, const Duration(minutes: 10));
+      expect(night.halfway, isNull);
+      expect(
+        PumpingPlan.forStart(DateTime(2026, 12, 12, 5, 59)).pumping,
+        const Duration(minutes: 10),
+      );
+      expect(
+        PumpingPlan.forStart(DateTime(2026, 12, 12, 6)).pumping,
+        const Duration(minutes: 20),
+      );
     });
 
     test('terminé après 22 minutes, tirage plafonné à 20 minutes', () {
