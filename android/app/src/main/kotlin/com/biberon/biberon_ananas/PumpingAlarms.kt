@@ -182,12 +182,12 @@ object PumpingAlarms {
         notificationManager(context).notify(ALERT_NOTIFICATION_ID, notification)
     }
 
-    /** Remonte le volume du réveil à 80 % s'il est plus bas, sans jamais le baisser. */
+    /** Remonte le volume du réveil à 70 % s'il est plus bas, sans jamais le baisser. */
     fun ensureAlarmVolume(context: Context) {
         try {
             val audio = context.getSystemService(AudioManager::class.java)
             val max = audio.getStreamMaxVolume(AudioManager.STREAM_ALARM)
-            val target = Math.ceil(max * 0.8).toInt()
+            val target = Math.ceil(max * 0.7).toInt()
             if (audio.getStreamVolume(AudioManager.STREAM_ALARM) < target) {
                 audio.setStreamVolume(AudioManager.STREAM_ALARM, target, 0)
             }
