@@ -4,15 +4,15 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.media.AudioManager
-import android.media.RingtoneManager
 import android.media.MediaPlayer
-import android.os.SystemClock
+import android.media.Ringtone
+import android.media.RingtoneManager
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import java.util.Locale
-import java.util.concurrent.atomic.AtomicBoolean
 
 /** Reçoit chaque étape du tirage guidé : notification, vibration et annonce vocale. */
 class PumpingAlarmReceiver : BroadcastReceiver() {
@@ -24,7 +24,6 @@ class PumpingAlarmReceiver : BroadcastReceiver() {
         val halfwayMinutes = intent.getIntExtra(PumpingAlarms.EXTRA_HALFWAY_MINUTES, 10)
         val remainingMinutes = pumpingMinutes - halfwayMinutes
         PumpingAlarms.ensureChannels(appContext)
-        PumpingAlarms.ensureAlarmVolume(appContext)
 
         val speech: String
         when (step) {
@@ -50,87 +49,154 @@ class PumpingAlarmReceiver : BroadcastReceiver() {
             }
             else -> return
         }
-        speak(appContext, speech, goAsync())
+        Announcement(appContext, speech, goAsync()).start()
     }
 
-    private fun speak(context: Context, text: String, pending: PendingResult) {
-        val finished = AtomicBoolean(false)
-        val handler = Handler(Looper.getMainLooper())
-        var tts: TextToSpeech? = null
+}
 
-        fun finish() {
-            if (!finished.compareAndSet(false, true)) return
-            handler.post {
-                tts?.shutdown()
-                pending.finish()
-            }
-        }
+/**
+ * Une annonce : chant d'oiseau puis voix. Tout est gardé en mémoire jusqu'à la
+ * fin (sinon Android peut libérer le lecteur en pleine lecture), le processeur
+ * reste éveillé, et le volume du réveil est rétabli ensuite.
+ */
+private class Announcement(
+    private val context: Context,
+    private val text: String,
+    private val pending: BroadcastReceiver.PendingResult,
+) {
+    private val handler = Handler(Looper.getMainLooper())
+    private val audio = context.getSystemService(AudioManager::class.java)
+    private var wakeLock: PowerManager.WakeLock? = null
+    private var player: MediaPlayer? = null
+    private var ringtone: Ringtone? = null
+    private var tts: TextToSpeech? = null
+    private var previousVolume: Int? = null
+    private var chimeDone = false
+    private var ttsReady = false
+    private var ttsFailed = false
+    private var spoken = false
+    private var finished = false
 
-        fun fallbackSound() {
-            try {
-                val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-                RingtoneManager.getRingtone(context, uri)?.apply {
-                    audioAttributes = PumpingAlarms.alarmAudioAttributes
-                    play()
-                }
-            } catch (_: Exception) {
-            }
-        }
-
+    fun start() {
+        active.add(this)
+        wakeLock = context.getSystemService(PowerManager::class.java)
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "biberon:pumping-announcement")
+            .apply { acquire(MAX_DURATION_MS + 1_000) }
+        previousVolume = PumpingAlarms.applyAnnouncementVolume(context)
         // Sécurité : libère toujours le récepteur avant la limite d'Android.
-        handler.postDelayed({ finish() }, 9_000)
+        handler.postDelayed({ finish() }, MAX_DURATION_MS)
 
-        // Court chant d'oiseau (2 s) au volume du réveil, juste avant la voix.
-        val chimeEnd = SystemClock.uptimeMillis() + CHIME_DURATION_MS
+        playChime()
+        tts = TextToSpeech(context) { status -> handler.post { onTtsInit(status) } }
+    }
+
+    private fun playChime() {
         try {
-            val audio = context.getSystemService(AudioManager::class.java)
-            MediaPlayer.create(
+            player = MediaPlayer.create(
                 context,
                 R.raw.pumping_birdsong,
                 PumpingAlarms.chimeAudioAttributes,
                 audio.generateAudioSessionId(),
             )?.apply {
-                setOnCompletionListener { it.release() }
+                setOnCompletionListener { onChimeDone() }
+                setOnErrorListener { _, _, _ ->
+                    onChimeDone()
+                    true
+                }
                 start()
             }
         } catch (_: Exception) {
+            player = null
         }
-
-        tts = TextToSpeech(context) { status ->
-            val engine = tts
-            if (status != TextToSpeech.SUCCESS || engine == null) {
-                fallbackSound()
-                finish()
-                return@TextToSpeech
-            }
-            val language = engine.setLanguage(Locale.FRANCE)
-            if (language == TextToSpeech.LANG_MISSING_DATA || language == TextToSpeech.LANG_NOT_SUPPORTED) {
-                fallbackSound()
-                finish()
-                return@TextToSpeech
-            }
-            engine.setAudioAttributes(PumpingAlarms.alarmAudioAttributes)
-            engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                override fun onStart(utteranceId: String?) {}
-                override fun onDone(utteranceId: String?) = finish()
-                @Deprecated("Deprecated in Java")
-                override fun onError(utteranceId: String?) {
-                    fallbackSound()
-                    finish()
-                }
-            })
-            val delay = (chimeEnd - SystemClock.uptimeMillis()).coerceAtLeast(0)
-            handler.postDelayed({
-                val result = engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, "pumping")
-                if (result != TextToSpeech.SUCCESS) {
-                    fallbackSound()
-                    finish()
-                }
-            }, delay)
+        if (player == null) {
+            onChimeDone()
+        } else {
+            // Au cas où la fin de lecture ne serait jamais signalée.
+            handler.postDelayed({ onChimeDone() }, CHIME_TIMEOUT_MS)
         }
     }
 
-    private companion object {
-        const val CHIME_DURATION_MS = 2_100L
+    private fun onChimeDone() {
+        if (chimeDone) return
+        chimeDone = true
+        player?.release()
+        player = null
+        maybeSpeak()
+    }
+
+    private fun onTtsInit(status: Int) {
+        val engine = tts
+        if (status != TextToSpeech.SUCCESS || engine == null) {
+            ttsFailed = true
+        } else {
+            val language = engine.setLanguage(Locale.FRANCE)
+            if (language == TextToSpeech.LANG_MISSING_DATA || language == TextToSpeech.LANG_NOT_SUPPORTED) {
+                ttsFailed = true
+            } else {
+                engine.setAudioAttributes(PumpingAlarms.alarmAudioAttributes)
+                engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                    override fun onStart(utteranceId: String?) {}
+                    override fun onDone(utteranceId: String?) {
+                        handler.post { finish() }
+                    }
+                    @Deprecated("Deprecated in Java")
+                    override fun onError(utteranceId: String?) {
+                        handler.post { fallbackSound() }
+                    }
+                })
+                ttsReady = true
+            }
+        }
+        maybeSpeak()
+    }
+
+    /** La voix ne démarre qu'une fois le chant d'oiseau réellement terminé. */
+    private fun maybeSpeak() {
+        if (!chimeDone || spoken || finished) return
+        if (ttsFailed) {
+            spoken = true
+            fallbackSound()
+            return
+        }
+        if (!ttsReady) return
+        spoken = true
+        val result = tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "pumping")
+        if (result != TextToSpeech.SUCCESS) fallbackSound()
+    }
+
+    private fun fallbackSound() {
+        try {
+            val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+            ringtone = RingtoneManager.getRingtone(context, uri)?.apply {
+                audioAttributes = PumpingAlarms.alarmAudioAttributes
+                play()
+            }
+        } catch (_: Exception) {
+        }
+        handler.postDelayed({ finish() }, FALLBACK_DURATION_MS)
+    }
+
+    private fun finish() {
+        if (finished) return
+        finished = true
+        handler.removeCallbacksAndMessages(null)
+        player?.release()
+        player = null
+        ringtone?.stop()
+        ringtone = null
+        tts?.shutdown()
+        tts = null
+        previousVolume?.let { PumpingAlarms.restoreAlarmVolume(context, it) }
+        wakeLock?.let { if (it.isHeld) it.release() }
+        active.remove(this)
+        pending.finish()
+    }
+
+    companion object {
+        /** Référence forte : empêche Android de libérer une annonce en cours. */
+        private val active = mutableSetOf<Announcement>()
+        const val MAX_DURATION_MS = 9_000L
+        const val CHIME_TIMEOUT_MS = 4_000L
+        const val FALLBACK_DURATION_MS = 2_500L
     }
 }

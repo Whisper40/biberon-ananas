@@ -10,6 +10,7 @@ import android.content.Intent
 import android.media.AudioAttributes
 import android.media.AudioManager
 import android.os.Build
+import java.util.Calendar
 
 /**
  * Alertes du tirage guidé : planifiées auprès d'Android pour sonner à l'heure
@@ -182,18 +183,61 @@ object PumpingAlarms {
         notificationManager(context).notify(ALERT_NOTIFICATION_ID, notification)
     }
 
-    /** Remonte le volume du réveil à 70 % s'il est plus bas, sans jamais le baisser. */
+    /** Entre 23 h et 7 h, le volume des annonces est fixé à 40 %. */
+    fun isQuietHours(calendar: Calendar = Calendar.getInstance()): Boolean {
+        val hour = calendar.get(Calendar.HOUR_OF_DAY)
+        return hour >= 23 || hour < 7
+    }
+
+    /** Au lancement, en journée : remonte le volume du réveil à 70 % s'il est plus bas. */
     fun ensureAlarmVolume(context: Context) {
+        if (isQuietHours()) return
         try {
             val audio = context.getSystemService(AudioManager::class.java)
-            val max = audio.getStreamMaxVolume(AudioManager.STREAM_ALARM)
-            val target = Math.ceil(max * 0.7).toInt()
+            val target = volumeFor(audio, DAY_VOLUME)
             if (audio.getStreamVolume(AudioManager.STREAM_ALARM) < target) {
                 audio.setStreamVolume(AudioManager.STREAM_ALARM, target, 0)
             }
         } catch (_: Exception) {
         }
     }
+
+    /**
+     * Règle le volume du réveil pour une annonce : 40 % la nuit (23 h - 7 h),
+     * au moins 70 % le reste du temps. Renvoie le volume à rétablir ensuite.
+     */
+    fun applyAnnouncementVolume(context: Context): Int? = try {
+        val audio = context.getSystemService(AudioManager::class.java)
+        val previous = audio.getStreamVolume(AudioManager.STREAM_ALARM)
+        val target = if (isQuietHours()) {
+            volumeFor(audio, NIGHT_VOLUME)
+        } else {
+            maxOf(previous, volumeFor(audio, DAY_VOLUME))
+        }
+        if (target != previous) audio.setStreamVolume(AudioManager.STREAM_ALARM, target, 0)
+        previous
+    } catch (_: Exception) {
+        null
+    }
+
+    fun restoreAlarmVolume(context: Context, volume: Int) {
+        // En journée, le volume reste à 70 % comme au lancement ; la nuit, on
+        // rétablit le réglage précédent pour ne pas modifier le réveil du matin.
+        if (!isQuietHours()) return
+        try {
+            context.getSystemService(AudioManager::class.java)
+                .setStreamVolume(AudioManager.STREAM_ALARM, volume, 0)
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun volumeFor(audio: AudioManager, ratio: Double): Int {
+        val max = audio.getStreamMaxVolume(AudioManager.STREAM_ALARM)
+        return Math.ceil(max * ratio).toInt().coerceIn(1, max)
+    }
+
+    private const val DAY_VOLUME = 0.7
+    private const val NIGHT_VOLUME = 0.4
 
     fun cancelProgress(context: Context) {
         notificationManager(context).cancel(PROGRESS_NOTIFICATION_ID)
