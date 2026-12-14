@@ -107,9 +107,12 @@ void main() {
       expect(progress.pumpingElapsed, Duration.zero);
     });
 
-    test('tirage ensuite, avec mi-parcours à 10 minutes', () {
+    test('tirage ensuite, avec mi-parcours facultatif', () {
       final progress = PumpingProgress(
-        plan,
+        const PumpingPlan(
+          pumping: Duration(minutes: 20),
+          halfway: Duration(minutes: 10),
+        ),
         start,
         start.add(const Duration(minutes: 13)),
       );
@@ -122,7 +125,7 @@ void main() {
     test('tirage de 10 min sans annonce intermédiaire entre 1 h et 6 h', () {
       expect(
         PumpingPlan.forStart(DateTime(2026, 12, 12, 0, 59)).pumping,
-        const Duration(minutes: 20),
+        const Duration(minutes: 15),
       );
       final night = PumpingPlan.forStart(DateTime(2026, 12, 12, 1));
       expect(night.pumping, const Duration(minutes: 10));
@@ -133,18 +136,18 @@ void main() {
       );
       expect(
         PumpingPlan.forStart(DateTime(2026, 12, 12, 6)).pumping,
-        const Duration(minutes: 20),
+        const Duration(minutes: 15),
       );
     });
 
-    test('terminé après 22 minutes, tirage plafonné à 20 minutes', () {
+    test('terminé après 17 minutes, tirage plafonné à 15 minutes', () {
       final progress = PumpingProgress(
         plan,
         start,
         start.add(const Duration(minutes: 40)),
       );
       expect(progress.phase, PumpingPhase.done);
-      expect(progress.pumpingElapsed, const Duration(minutes: 20));
+      expect(progress.pumpingElapsed, const Duration(minutes: 15));
       expect(progress.pumpingStartedAt, start.add(const Duration(minutes: 2)));
     });
   });
@@ -199,12 +202,12 @@ void main() {
     await _openEditor(tester, guide, const PumpingPlan(), (e) => saved = e);
     await tester.pumpAndSettle(const Duration(seconds: 5));
 
-    expect(find.text('00:20:00'), findsOneWidget);
+    expect(find.text('00:15:00'), findsOneWidget);
     await tester.ensureVisible(find.text('Valider et ouvrir le journal'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Valider et ouvrir le journal'));
     await tester.pumpAndSettle();
-    expect(saved!.durationSeconds, 20 * 60);
+    expect(saved!.durationSeconds, 15 * 60);
     expect(saved!.startedAt, startedAt.add(const Duration(minutes: 2)));
     expect(saved!.breastSide, BreastSide.right);
   });

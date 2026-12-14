@@ -1,21 +1,18 @@
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-/// Déroulé du tirage guidé : préparation, puis tirage avec alerte à mi-parcours.
+/// Déroulé du tirage guidé : préparation, puis tirage (annonce intermédiaire facultative).
 class PumpingPlan {
   const PumpingPlan({
     this.preparation = const Duration(minutes: 2),
-    this.pumping = const Duration(minutes: 20),
-    this.halfway = const Duration(minutes: 10),
+    this.pumping = const Duration(minutes: 15),
+    this.halfway,
   });
 
   /// Tirage de nuit : 10 min, sans annonce intermédiaire.
-  static const night = PumpingPlan(
-    pumping: Duration(minutes: 10),
-    halfway: null,
-  );
+  static const night = PumpingPlan(pumping: Duration(minutes: 10));
 
-  /// Entre 1 h et 6 h du matin, le tirage dure 10 min au lieu de 20.
+  /// Entre 1 h et 6 h du matin, le tirage dure 10 min au lieu de 15.
   static PumpingPlan forStart(DateTime startedAt) =>
       isNight(startedAt) ? night : const PumpingPlan();
 
