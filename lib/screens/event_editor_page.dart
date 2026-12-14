@@ -675,8 +675,11 @@ class _SectionTitle extends StatelessWidget {
 String _guidedDescription(PumpingPlan plan) {
   final base =
       'Le minuteur enchaîne ${plan.preparation.inMinutes} min de préparation puis ${plan.pumping.inMinutes} min de tirage, avec annonces vocales';
-  if (plan.halfway == null) return '$base. Tirage de nuit (1 h - 6 h).';
-  return '$base, dont une à ${plan.halfway!.inMinutes} min. La nuit (1 h - 6 h), le tirage dure 10 min.';
+  if (plan.halfway != null) {
+    return '$base, dont une à ${plan.halfway!.inMinutes} min.';
+  }
+  if (plan == PumpingPlan.night) return '$base. Tirage de nuit (1 h - 6 h).';
+  return '$base. La nuit (1 h - 6 h), le tirage dure 10 min.';
 }
 
 String _formatClock(int seconds) {
