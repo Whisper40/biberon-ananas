@@ -1,0 +1,187 @@
+# Catalogue de diversification construit à partir de la table Ciqual (ANSES).
+# Une ligne par aliment : catégorie | nom affiché | nom Ciqual (début du libellé) | allergènes
+# Allergènes (règlement UE 1169/2011) : gluten, crustaces, oeufs, poissons,
+# arachide, soja, lait, fruitsACoque, celeri, moutarde, sesame, lupin, mollusques.
+# Regénérer : python3 tool/ciqual/generate.py (télécharge la table Ciqual).
+
+vegetables|Artichaut|Artichaut|
+vegetables|Asperge|Asperge|
+vegetables|Aubergine|Aubergine|
+vegetables|Avocat|Avocat|
+vegetables|Bette (blette)|Bette ou blette|
+vegetables|Betterave|Betterave rouge|
+vegetables|Brocoli|Brocoli|
+vegetables|Carotte|Carotte|
+vegetables|Céleri branche|Céleri branche|celeri
+vegetables|Céleri-rave|Céleri-rave|celeri
+vegetables|Champignon de Paris|Champignon de Paris ou champignon de couche|
+vegetables|Chou blanc|Chou blanc|
+vegetables|Chou de Bruxelles|Chou de Bruxelles|
+vegetables|Chou kale|Chou kale|
+vegetables|Chou romanesco|Chou romanesco ou brocoli à pomme|
+vegetables|Chou rouge|Chou rouge|
+vegetables|Chou vert|Chou vert|
+vegetables|Chou-fleur|Chou-fleur|
+vegetables|Concombre|Concombre|
+vegetables|Courge butternut|Courge butternut (doubeurre)|
+vegetables|Courge spaghetti|Courge spaghetti|
+vegetables|Courgette|Courgette|
+vegetables|Endive|Endive|
+vegetables|Épinard|Epinard|
+vegetables|Fenouil|Fenouil|
+vegetables|Haricot vert|Haricot vert|
+vegetables|Laitue|Laitue|
+vegetables|Maïs doux|Maïs doux|
+vegetables|Mâche|Mâche|
+vegetables|Navet|Navet|
+vegetables|Oignon|Oignon|
+vegetables|Panais|Panais|
+vegetables|Petits pois|Petits pois|
+vegetables|Poireau|Poireau|
+vegetables|Pois gourmand|Pois mange-tout ou pois gourmand|
+vegetables|Poivron|Poivron|
+vegetables|Potimarron|Potimarron|
+vegetables|Potiron|Potiron|
+vegetables|Radis|Radis rouge|
+vegetables|Rutabaga|Rutabaga|
+vegetables|Salsifis|Salsifis|
+vegetables|Tomate|Tomate ronde|
+vegetables|Topinambour|Topinambour|
+vegetables|Échalote|Échalote|
+fruits|Abricot|Abricot|
+fruits|Ananas|Ananas|
+fruits|Banane|Banane|
+fruits|Cassis|Cassis|
+fruits|Cerise|Ceriser|
+fruits|Clémentine|Clémentine ou mandarine|
+fruits|Coing|Coing|
+fruits|Figue|Figue|
+fruits|Fraise|Fraise|
+fruits|Framboise|Framboise|
+fruits|Fruit de la passion|Fruit de la passion ou maracudja|
+fruits|Grenade|Grenade|
+fruits|Groseille|Groseille|
+fruits|Kaki|Kaki|
+fruits|Kiwi|Kiwi|
+fruits|Litchi|Litchi|
+fruits|Mangue|Mangue|
+fruits|Melon|Melon cantaloup (par ex.: Charentais)|
+fruits|Mirabelle|Prune mirabelle|
+fruits|Mûre|Mûre (de ronce)|
+fruits|Myrtille|Myrtille|
+fruits|Nectarine|Nectarine ou brugnon|
+fruits|Orange|Orange|
+fruits|Pamplemousse|Pomelo (dit Pamplemousse)|
+fruits|Papaye|Papaye|
+fruits|Pastèque|Pastèque|
+fruits|Pêche|Pêche|
+fruits|Poire|Poire|
+fruits|Pomme|Pomme|
+fruits|Prune|Prune|
+fruits|Pruneau|Pruneau|
+fruits|Raisin|Raisin blanc|
+fruits|Rhubarbe|Rhubarbe|
+starches|Pomme de terre|Pomme de terre|
+starches|Patate douce|Patate douce|
+starches|Igname|Igname|
+starches|Manioc|Manioc|
+starches|Banane plantain|Banane plantain|
+starches|Châtaigne|Châtaigne|
+starches|Riz|Riz blanc|
+starches|Riz complet|Riz complet|
+starches|Pâtes|Pâtes sèches|gluten
+starches|Semoule de blé|Semoule de blé dur|gluten
+starches|Boulgour|Boulgour de blé|gluten
+starches|Polenta (maïs)|Polenta ou semoule de maïs|
+starches|Quinoa|Quinoa|
+starches|Avoine (flocons)|Flocons d'avoine|gluten
+starches|Sarrasin|Sarrasin complet|
+starches|Millet|Mil|
+starches|Épeautre|Épeautre|gluten
+starches|Orge|Orge perlée|gluten
+starches|Pain|Pain blanc (par ex. : baguette, boule…)|gluten
+starches|Tapioca|Tapioca ou perles du Japon|
+legumes|Lentille corail|Lentille corail|
+legumes|Lentille verte|Lentille verte|
+legumes|Pois chiche|Pois chiche|
+legumes|Pois cassé|Pois cassé|
+legumes|Haricot blanc|Haricot blanc|
+legumes|Haricot rouge|Haricot rouge|
+legumes|Flageolet|Haricot flageolet|
+legumes|Fève|Fève|
+legumes|Tofu|Tofu nature|soja
+legumes|Houmous|Houmous|sesame
+meats|Bœuf|Boeuf|
+meats|Veau|Veau|
+meats|Poulet|Poulet|
+meats|Dinde|Dinde|
+meats|Porc|Porc|
+meats|Jambon blanc|Jambon cuit|
+meats|Agneau|Agneau|
+meats|Lapin|Lapin|
+meats|Canard|Canard|
+meats|Pintade|Pintade|
+meats|Cheval|Cheval|
+meats|Foie|Foie|
+fish|Cabillaud|Cabillaud|poissons
+fish|Colin (lieu)|Lieu noir|poissons
+fish|Merlan|Merlan|poissons
+fish|Merlu|Merlu|poissons
+fish|Saumon|Saumon|poissons
+fish|Truite|Truite|poissons
+fish|Sole|Sole|poissons
+fish|Dorade|Dorade royale ou daurade ou vraie daurade|poissons
+fish|Bar (loup)|Bar commun ou loup|poissons
+fish|Églefin|Églefin|poissons
+fish|Thon|Thon|poissons
+fish|Sardine|Sardine|poissons
+fish|Maquereau|Maquereau|poissons
+fish|Crevette|Crevette|crustaces
+fish|Moule|Moule commune|mollusques
+fish|Coquille Saint-Jacques|Coquille Saint-Jacques|mollusques
+eggs|Œuf (jaune et blanc)|Oeuf cru|oeufs
+eggs|Jaune d'œuf|Oeuf, jaune (jaune d'oeuf), cuit|oeufs
+eggs|Blanc d'œuf|Oeuf, blanc (blanc d'oeuf), cuit|oeufs
+dairy|Lait de vache|Lait entier|lait
+dairy|Yaourt nature|Yaourt ou lait fermenté|lait
+dairy|Fromage blanc|Fromage blanc|lait
+dairy|Petit-suisse|Fromage frais type petit suisse|lait
+dairy|Beurre|Beurre à 80% MG|lait
+dairy|Crème fraîche|Crème 30% MG, épaisse, rayon frais|lait
+dairy|Comté|Comté|lait
+dairy|Emmental|Emmental ou emmenthal|lait
+dairy|Gruyère|Gruyère|lait
+dairy|Parmesan|Parmesan|lait
+dairy|Mozzarella|Mozzarella au lait de vache|lait
+dairy|Ricotta|Ricotta|lait
+dairy|Chèvre frais|Fromage de chèvre frais|lait
+dairy|Fromage de brebis|Fromage de brebis à pâte pressée non cuite des Pyrénées|lait
+nuts|Arachide (beurre de cacahuète)|Beurre de cacahuète ou pâte d'arachide|arachide
+nuts|Amande (poudre ou purée)|Amande|fruitsACoque
+nuts|Noisette|Noisette|fruitsACoque
+nuts|Noix|Noix|fruitsACoque
+nuts|Noix de cajou|Noix de cajou|fruitsACoque
+nuts|Pistache|Pistache|fruitsACoque
+nuts|Noix de coco|Noix de coco|
+nuts|Sésame (tahin)|Tahin ou purée de sésame|sesame
+nuts|Graines de chia|Chia|
+nuts|Graines de lin|Lin|
+fats|Huile d'olive|Huile d'olive vierge extra|
+fats|Huile de colza|Huile de colza|
+fats|Huile de noix|Huile de noix|fruitsACoque
+fats|Huile de tournesol|Huile de tournesol|
+herbs|Ail|Ail|
+herbs|Basilic|Basilic|
+herbs|Ciboulette|Ciboule ou ciboulette|
+herbs|Coriandre|Coriandre|
+herbs|Menthe|Menthe|
+herbs|Persil|Persil|
+herbs|Thym|Thym|
+herbs|Romarin|Romarin|
+herbs|Cannelle|Cannelle|
+herbs|Cumin|Cumin|
+herbs|Curcuma|Curcuma|
+herbs|Gingembre|Gingembre|
+herbs|Paprika|Paprika|
+herbs|Vanille|Vanille|
+herbs|Noix de muscade|Noix de muscade|

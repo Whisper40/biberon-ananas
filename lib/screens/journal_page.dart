@@ -8,8 +8,12 @@ class JournalPage extends StatefulWidget {
     required this.onEdit,
     required this.onDelete,
     this.initialFilter,
+    this.foodName = _unknownFood,
     super.key,
   });
+
+  /// Nom affiché d'un aliment à partir de son identifiant.
+  final String Function(String foodId) foodName;
 
   final List<BabyEvent> events;
   final BabyEventType? initialFilter;
@@ -96,6 +100,7 @@ class _JournalPageState extends State<JournalPage> {
                   ),
                   itemBuilder: (context, index) => _EventTile(
                     event: filtered[index],
+                    foodName: widget.foodName,
                     onEdit: () => widget.onEdit(filtered[index]),
                     onDelete: () => widget.onDelete(filtered[index]),
                   ),
@@ -172,11 +177,13 @@ class _FilterChip extends StatelessWidget {
 class _EventTile extends StatelessWidget {
   const _EventTile({
     required this.event,
+    required this.foodName,
     required this.onEdit,
     required this.onDelete,
   });
 
   final BabyEvent event;
+  final String Function(String foodId) foodName;
   final VoidCallback onEdit;
   final VoidCallback onDelete;
 
@@ -188,6 +195,7 @@ class _EventTile extends StatelessWidget {
       BabyEventType.bottle =>
         event.amountMl == null ? 'Quantité : N/A' : '${event.amountMl} mL',
       BabyEventType.diaper => event.diaperKind?.label ?? 'Couche',
+      BabyEventType.meal => _mealDetails(event, foodName),
       BabyEventType.weight =>
         '${event.measurement?.toStringAsFixed(2).replaceAll('.', ',') ?? '—'} kg',
       BabyEventType.height =>
@@ -214,6 +222,7 @@ class _EventTile extends StatelessWidget {
         Icons.monitor_weight_rounded,
         const Color(0xFFFFEBCD),
       ),
+      BabyEventType.meal => (Icons.restaurant_rounded, const Color(0xFFE6F4D7)),
       BabyEventType.height => (Icons.height_rounded, const Color(0xFFE1F2E8)),
     };
     return Card(
@@ -324,4 +333,26 @@ String _durationLabel(int seconds) {
   if (hours > 0) return '$hours h ${minutes.toString().padLeft(2, '0')} min';
   if (minutes > 0) return '$minutes min${remainder > 0 ? ' $remainder s' : ''}';
   return '$remainder s';
+}
+
+String _unknownFood(String foodId) => 'Aliment';
+
+String _mealDetails(BabyEvent event, String Function(String) foodName) {
+  final foods = event.foods
+      .map((item) {
+        final name = foodName(item.foodId);
+        return item.liking == FoodLiking.liked
+            ? name
+            : '$name (${item.liking.label.toLowerCase()})';
+      })
+      .join(', ');
+  final parts = [
+    if (foods.isNotEmpty) foods,
+    ?event.texture?.label,
+    if (event.amountGrams != null) '${event.amountGrams} g',
+  ];
+  final details = parts.join(' · ');
+  if (!event.hadReaction) return details;
+  final note = event.reactionNote?.trim() ?? '';
+  return '$details\n⚠ Réaction${note.isEmpty ? '' : ' : $note'}';
 }
