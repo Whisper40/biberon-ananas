@@ -189,9 +189,13 @@ object PumpingAlarms {
         return hour >= 23 || hour < 7
     }
 
-    /** Au lancement, en journée : remonte le volume du réveil à 70 % s'il est plus bas. */
+    /**
+     * Au lancement d'un tirage, sans accès au micro : remonte le volume du
+     * réveil à 70 % en journée. Avec le micro, chaque annonce règle elle-même
+     * le volume selon le bruit ambiant.
+     */
     fun ensureAlarmVolume(context: Context) {
-        if (isQuietHours()) return
+        if (isQuietHours() || AmbientNoise.hasPermission(context)) return
         try {
             val audio = context.getSystemService(AudioManager::class.java)
             val target = volumeFor(audio, DAY_VOLUME)
@@ -202,31 +206,37 @@ object PumpingAlarms {
         }
     }
 
+    /** Volume du réveil avant l'annonce, et s'il faut le rétablir après. */
+    class VolumeChange(val previous: Int, val restoreAfter: Boolean)
+
     /**
-     * Règle le volume du réveil pour une annonce : 40 % la nuit (23 h - 7 h),
-     * au moins 70 % le reste du temps. Renvoie le volume à rétablir ensuite.
+     * Règle le volume du réveil pour une annonce. Avec une mesure du bruit
+     * ambiant : 30 / 50 / 70 % (40 % au plus la nuit), puis retour au réglage
+     * précédent. Sans mesure : 40 % la nuit (23 h - 7 h), au moins 70 % le
+     * reste du temps.
      */
-    fun applyAnnouncementVolume(context: Context): Int? = try {
+    fun applyAnnouncementVolume(context: Context, ambient: AmbientNoise.Level?): VolumeChange? = try {
         val audio = context.getSystemService(AudioManager::class.java)
         val previous = audio.getStreamVolume(AudioManager.STREAM_ALARM)
-        val target = if (isQuietHours()) {
-            volumeFor(audio, NIGHT_VOLUME)
-        } else {
-            maxOf(previous, volumeFor(audio, DAY_VOLUME))
+        val quiet = isQuietHours()
+        val target = when {
+            ambient != null -> volumeFor(audio, ambient.volumeRatio(quiet))
+            quiet -> volumeFor(audio, NIGHT_VOLUME)
+            else -> maxOf(previous, volumeFor(audio, DAY_VOLUME))
         }
         if (target != previous) audio.setStreamVolume(AudioManager.STREAM_ALARM, target, 0)
-        previous
+        // Sans mesure, en journée, le volume reste à 70 % comme au lancement ;
+        // sinon on rétablit le réglage précédent pour ne pas modifier le réveil.
+        VolumeChange(previous, restoreAfter = ambient != null || quiet)
     } catch (_: Exception) {
         null
     }
 
-    fun restoreAlarmVolume(context: Context, volume: Int) {
-        // En journée, le volume reste à 70 % comme au lancement ; la nuit, on
-        // rétablit le réglage précédent pour ne pas modifier le réveil du matin.
-        if (!isQuietHours()) return
+    fun restoreAlarmVolume(context: Context, change: VolumeChange) {
+        if (!change.restoreAfter) return
         try {
             context.getSystemService(AudioManager::class.java)
-                .setStreamVolume(AudioManager.STREAM_ALARM, volume, 0)
+                .setStreamVolume(AudioManager.STREAM_ALARM, change.previous, 0)
         } catch (_: Exception) {
         }
     }

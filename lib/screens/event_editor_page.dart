@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 
 import '../models/baby_event.dart';
 import '../services/pumping_guide.dart';
+import '../widgets/ambient_noise_line.dart';
 
 class EventEditorPage extends StatefulWidget {
   const EventEditorPage({
@@ -402,7 +403,10 @@ class _EventEditorPageState extends State<EventEditorPage> {
                   child: Column(
                     children: [
                       if (progress != null) ...[
-                        _GuidedStatus(progress: progress),
+                        _GuidedStatus(
+                          progress: progress,
+                          guide: widget.pumpingGuide,
+                        ),
                         const SizedBox(height: 16),
                       ] else
                         Text(
@@ -567,9 +571,10 @@ class _EventEditorPageState extends State<EventEditorPage> {
 }
 
 class _GuidedStatus extends StatelessWidget {
-  const _GuidedStatus({required this.progress});
+  const _GuidedStatus({required this.progress, required this.guide});
 
   final PumpingProgress progress;
+  final PumpingGuide guide;
 
   @override
   Widget build(BuildContext context) {
@@ -619,6 +624,8 @@ class _GuidedStatus extends StatelessWidget {
           textAlign: TextAlign.center,
           style: theme.textTheme.bodyMedium,
         ),
+        const SizedBox(height: 4),
+        AmbientNoiseLine(guide: guide),
       ],
     );
   }

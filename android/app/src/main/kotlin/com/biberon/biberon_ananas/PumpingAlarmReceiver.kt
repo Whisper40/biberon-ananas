@@ -26,30 +26,39 @@ class PumpingAlarmReceiver : BroadcastReceiver() {
         PumpingAlarms.ensureChannels(appContext)
 
         val speech: String
+        // Notification et vibration après la mesure du bruit, pour que la
+        // vibration ne fausse pas le niveau mesuré.
+        val notify: () -> Unit
         when (step) {
             PumpingAlarms.STEP_PREPARATION_DONE -> {
                 speech = "Préparation terminée. Lancez le tirage."
-                PumpingAlarms.showAlert(appContext, "Préparation terminée", "Lancez le tirage : $pumpingMinutes minutes.")
-                if (phaseEnd > System.currentTimeMillis()) {
-                    PumpingAlarms.showProgress(appContext, "Tirage en cours", "Arrêt automatique à la fin.", phaseEnd)
+                notify = {
+                    PumpingAlarms.showAlert(appContext, "Préparation terminée", "Lancez le tirage : $pumpingMinutes minutes.")
+                    if (phaseEnd > System.currentTimeMillis()) {
+                        PumpingAlarms.showProgress(appContext, "Tirage en cours", "Arrêt automatique à la fin.", phaseEnd)
+                    }
                 }
             }
             PumpingAlarms.STEP_HALFWAY -> {
                 speech = "$halfwayMinutes minutes écoulées. Encore $remainingMinutes minutes."
-                PumpingAlarms.showAlert(
-                    appContext,
-                    "$halfwayMinutes minutes écoulées",
-                    "Encore $remainingMinutes minutes de tirage.",
-                )
+                notify = {
+                    PumpingAlarms.showAlert(
+                        appContext,
+                        "$halfwayMinutes minutes écoulées",
+                        "Encore $remainingMinutes minutes de tirage.",
+                    )
+                }
             }
             PumpingAlarms.STEP_DONE -> {
                 speech = "Tirage terminé."
-                PumpingAlarms.cancelProgress(appContext)
-                PumpingAlarms.showAlert(appContext, "Tirage terminé", "$pumpingMinutes minutes de tirage. Pensez à valider la séance.")
+                notify = {
+                    PumpingAlarms.cancelProgress(appContext)
+                    PumpingAlarms.showAlert(appContext, "Tirage terminé", "$pumpingMinutes minutes de tirage. Pensez à valider la séance.")
+                }
             }
             else -> return
         }
-        Announcement(appContext, speech, goAsync()).start()
+        Announcement(appContext, speech, notify, goAsync()).start()
     }
 
 }
@@ -57,11 +66,13 @@ class PumpingAlarmReceiver : BroadcastReceiver() {
 /**
  * Une annonce : chant d'oiseau puis voix. Tout est gardé en mémoire jusqu'à la
  * fin (sinon Android peut libérer le lecteur en pleine lecture), le processeur
- * reste éveillé, et le volume du réveil est rétabli ensuite.
+ * reste éveillé, et le volume du réveil est rétabli ensuite. Si l'application
+ * est à l'écran, le bruit ambiant est mesuré juste avant pour régler le volume.
  */
 private class Announcement(
     private val context: Context,
     private val text: String,
+    private val notify: () -> Unit,
     private val pending: BroadcastReceiver.PendingResult,
 ) {
     private val handler = Handler(Looper.getMainLooper())
@@ -70,7 +81,8 @@ private class Announcement(
     private var player: MediaPlayer? = null
     private var ringtone: Ringtone? = null
     private var tts: TextToSpeech? = null
-    private var previousVolume: Int? = null
+    private var volumeChange: PumpingAlarms.VolumeChange? = null
+    private var measured = false
     private var chimeDone = false
     private var ttsReady = false
     private var ttsFailed = false
@@ -82,12 +94,26 @@ private class Announcement(
         wakeLock = context.getSystemService(PowerManager::class.java)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "biberon:pumping-announcement")
             .apply { acquire(MAX_DURATION_MS + 1_000) }
-        previousVolume = PumpingAlarms.applyAnnouncementVolume(context)
         // Sécurité : libère toujours le récepteur avant la limite d'Android.
         handler.postDelayed({ finish() }, MAX_DURATION_MS)
-
-        playChime()
         tts = TextToSpeech(context) { status -> handler.post { onTtsInit(status) } }
+
+        // Application à l'écran : le bruit est mesuré juste avant de sonner.
+        // Sinon, on garde la mesure faite au lancement du tirage.
+        AmbientNoise.measure(context) { fresh -> afterMeasure(fresh) }
+        // Au cas où le micro ne répondrait pas : on sonne quand même.
+        handler.postDelayed({ afterMeasure(null) }, MEASURE_TIMEOUT_MS)
+    }
+
+    private fun afterMeasure(fresh: AmbientNoise.Level?) {
+        if (measured || finished) return
+        measured = true
+        try {
+            notify()
+        } catch (_: Exception) {
+        }
+        volumeChange = PumpingAlarms.applyAnnouncementVolume(context, fresh ?: AmbientNoise.lastLevel(context))
+        playChime()
     }
 
     private fun playChime() {
@@ -186,7 +212,7 @@ private class Announcement(
         ringtone = null
         tts?.shutdown()
         tts = null
-        previousVolume?.let { PumpingAlarms.restoreAlarmVolume(context, it) }
+        volumeChange?.let { PumpingAlarms.restoreAlarmVolume(context, it) }
         wakeLock?.let { if (it.isHeld) it.release() }
         active.remove(this)
         pending.finish()
@@ -195,7 +221,8 @@ private class Announcement(
     companion object {
         /** Référence forte : empêche Android de libérer une annonce en cours. */
         private val active = mutableSetOf<Announcement>()
-        const val MAX_DURATION_MS = 9_000L
+        const val MAX_DURATION_MS = 9_500L
+        const val MEASURE_TIMEOUT_MS = AmbientNoise.MEASURE_MS + 1_000L
         const val CHIME_TIMEOUT_MS = 4_000L
         const val FALLBACK_DURATION_MS = 2_500L
     }

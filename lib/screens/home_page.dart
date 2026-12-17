@@ -10,6 +10,7 @@ import '../models/baby_event.dart';
 import '../services/baby_repository.dart';
 import '../services/pumping_guide.dart';
 import '../services/update_checker.dart';
+import '../widgets/ambient_noise_line.dart';
 import 'baby_form_page.dart';
 import 'event_editor_page.dart';
 import 'journal_page.dart';
@@ -314,6 +315,7 @@ class _HomePageState extends State<HomePage> {
             ActivePumpingBanner(
               session: _pumpingSession!,
               onTap: () => _openEvent(BabyEventType.pumping),
+              guide: widget.pumpingGuide,
             ),
           Expanded(
             child: IndexedStack(
@@ -650,11 +652,13 @@ class ActivePumpingBanner extends StatefulWidget {
   const ActivePumpingBanner({
     required this.session,
     required this.onTap,
+    this.guide = const PumpingGuide(),
     super.key,
   });
 
   final PumpingSession session;
   final VoidCallback onTap;
+  final PumpingGuide guide;
 
   @override
   State<ActivePumpingBanner> createState() => _ActivePumpingBannerState();
@@ -731,6 +735,12 @@ class _ActivePumpingBannerState extends State<ActivePumpingBanner> {
                     ),
                     Text(
                       subtitle,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.onPrimaryContainer,
+                      ),
+                    ),
+                    AmbientNoiseLine(
+                      guide: widget.guide,
                       style: theme.textTheme.bodySmall?.copyWith(
                         color: theme.colorScheme.onPrimaryContainer,
                       ),
