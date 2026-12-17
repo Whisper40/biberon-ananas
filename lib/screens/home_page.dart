@@ -7,11 +7,14 @@ import 'package:flutter/material.dart';
 
 import '../models/baby.dart';
 import '../models/baby_event.dart';
+import '../models/food.dart';
 import '../services/baby_repository.dart';
 import '../services/pumping_guide.dart';
 import '../services/update_checker.dart';
 import 'baby_form_page.dart';
+import 'diversity_page.dart';
 import 'event_editor_page.dart';
+import 'food_picker_page.dart';
 import 'journal_page.dart';
 
 class HomePage extends StatefulWidget {
@@ -72,9 +75,26 @@ class _HomePageState extends State<HomePage> {
     if (mounted) setState(() {});
   }
 
-  Future<void> _openEvent(BabyEventType type, {BabyEvent? event}) async {
+  Future<Food?> _createFood(BuildContext context) async {
+    final input = await showCustomFoodDialog(context);
+    if (input == null) return null;
+    final food = await widget.repository.addCustomFood(
+      name: input.name,
+      category: input.category,
+      allergens: input.allergens,
+    );
+    if (mounted) setState(() {});
+    return food;
+  }
+
+  Future<void> _openEvent(
+    BabyEventType type, {
+    BabyEvent? event,
+    List<String> foodIds = const [],
+  }) async {
     final baby = _activeBaby;
     if (baby == null) return;
+    final fromDiversity = _tab == 2;
     final result = await Navigator.of(context).push<BabyEvent>(
       MaterialPageRoute(
         builder: (_) => EventEditorPage(
@@ -82,6 +102,9 @@ class _HomePageState extends State<HomePage> {
           type: type,
           event: event,
           pumpingGuide: widget.pumpingGuide,
+          foods: widget.repository.foods,
+          onCreateFood: _createFood,
+          initialFoodIds: foodIds,
         ),
       ),
     );
@@ -90,6 +113,7 @@ class _HomePageState extends State<HomePage> {
     await widget.repository.saveEvent(result);
     if (!mounted) return;
     setState(() {
+      if (fromDiversity) return;
       _tab = 1;
       if (event == null) {
         _journalFilter = null;
@@ -239,7 +263,11 @@ class _HomePageState extends State<HomePage> {
     final events = widget.repository.eventsForBaby(baby.id);
     return Scaffold(
       appBar: AppBar(
-        title: Text(_tab == 0 ? 'Bonjour, ${baby.name}' : 'Journal'),
+        title: Text(switch (_tab) {
+          0 => 'Bonjour, ${baby.name}',
+          1 => 'Journal',
+          _ => 'Diversité',
+        }),
         actions: [
           PopupMenuButton<String>(
             tooltip: 'Enfants et préférences',
@@ -333,6 +361,15 @@ class _HomePageState extends State<HomePage> {
                   initialFilter: _journalFilter,
                   onEdit: (event) => _openEvent(event.type, event: event),
                   onDelete: _deleteEvent,
+                  foodName: (id) => widget.repository.foodById(id).name,
+                ),
+                DiversityPage(
+                  key: ValueKey('diversity-${baby.id}'),
+                  foods: widget.repository.foods,
+                  events: events,
+                  onAddMeal: (foodIds) =>
+                      _openEvent(BabyEventType.meal, foodIds: foodIds),
+                  onCreateFood: () => _createFood(context),
                 ),
               ],
             ),
@@ -352,6 +389,11 @@ class _HomePageState extends State<HomePage> {
             icon: Icon(Icons.auto_stories_outlined),
             selectedIcon: Icon(Icons.auto_stories_rounded),
             label: 'Journal',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.restaurant_menu_outlined),
+            selectedIcon: Icon(Icons.restaurant_menu_rounded),
+            label: 'Diversité',
           ),
         ],
       ),
@@ -607,6 +649,7 @@ class _EventActionCard extends StatelessWidget {
         Icons.monitor_weight_rounded,
         const Color(0xFFFFEBCD),
       ),
+      BabyEventType.meal => (Icons.restaurant_rounded, const Color(0xFFE6F4D7)),
       BabyEventType.height => (Icons.height_rounded, const Color(0xFFE1F2E8)),
     };
     return Card(

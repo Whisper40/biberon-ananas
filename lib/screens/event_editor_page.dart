@@ -3,8 +3,11 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../data/food_catalog.dart';
 import '../models/baby_event.dart';
+import '../models/food.dart';
 import '../services/pumping_guide.dart';
+import 'food_picker_page.dart';
 
 class EventEditorPage extends StatefulWidget {
   const EventEditorPage({
@@ -13,8 +16,16 @@ class EventEditorPage extends StatefulWidget {
     this.event,
     this.pumpingGuide = const PumpingGuide(),
     this.pumpingPlanFor = PumpingPlan.forStart,
+    this.foods = ciqualFoods,
+    this.onCreateFood,
+    this.initialFoodIds = const [],
     super.key,
   });
+
+  /// Repas : catalogue proposé, création d'aliment et aliments pré-cochés.
+  final List<Food> foods;
+  final CreateFood? onCreateFood;
+  final List<String> initialFoodIds;
 
   final String babyId;
   final BabyEventType type;
@@ -36,6 +47,12 @@ class _EventEditorPageState extends State<EventEditorPage> {
   late int? _amountMl;
   late DiaperKind _diaperKind;
   late int _durationSeconds;
+  late List<Food> _foods;
+  late List<MealFood> _mealFoods;
+  late MealTexture _texture;
+  late int? _amountGrams;
+  late bool _hadReaction;
+  late final TextEditingController _reactionController;
   int _durationBase = 0;
   Stopwatch? _stopwatch;
   Timer? _ticker;
@@ -71,6 +88,16 @@ class _EventEditorPageState extends State<EventEditorPage> {
     _amountMl = existing?.amountMl;
     _diaperKind = existing?.diaperKind ?? DiaperKind.pee;
     _durationSeconds = existing?.durationSeconds ?? 0;
+    _foods = [...widget.foods];
+    _mealFoods = existing != null
+        ? [...existing.foods]
+        : [for (final id in widget.initialFoodIds) MealFood(foodId: id)];
+    _texture = existing?.texture ?? MealTexture.smooth;
+    _amountGrams = existing?.amountGrams;
+    _hadReaction = existing?.hadReaction ?? false;
+    _reactionController = TextEditingController(
+      text: existing?.reactionNote ?? '',
+    );
     _measurementController = TextEditingController(
       text: existing?.measurement == null
           ? ''
@@ -87,6 +114,7 @@ class _EventEditorPageState extends State<EventEditorPage> {
     _stopwatch?.stop();
     if (_guidedStart != null) widget.pumpingGuide.keepScreenOn(false);
     _measurementController.dispose();
+    _reactionController.dispose();
     super.dispose();
   }
 
@@ -322,8 +350,48 @@ class _EventEditorPageState extends State<EventEditorPage> {
     if (result != null) setState(() => _durationSeconds = result);
   }
 
+  Food _food(String id) =>
+      _foods.where((food) => food.id == id).firstOrNull ??
+      Food(id: id, name: 'Aliment supprimé', category: FoodCategory.other);
+
+  Future<void> _pickFoods() async {
+    final onCreate = widget.onCreateFood;
+    final result = await Navigator.of(context).push<Set<String>>(
+      MaterialPageRoute(
+        builder: (_) => FoodPickerPage(
+          foods: _foods,
+          selected: {for (final item in _mealFoods) item.foodId},
+          onCreateFood: onCreate == null
+              ? null
+              : (pickerContext) async {
+                  final food = await onCreate(pickerContext);
+                  if (food != null) _foods.add(food);
+                  return food;
+                },
+        ),
+      ),
+    );
+    if (result == null || !mounted) return;
+    setState(() {
+      _mealFoods = [
+        for (final item in _mealFoods)
+          if (result.contains(item.foodId)) item,
+        for (final id in result)
+          if (!_mealFoods.any((item) => item.foodId == id))
+            MealFood(foodId: id),
+      ];
+    });
+  }
+
   void _save() {
     if (_running) return;
+    final isMeal = widget.type == BabyEventType.meal;
+    if (isMeal && _mealFoods.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Choisissez au moins un aliment.')),
+      );
+      return;
+    }
     if (_isMeasurement && !_formKey.currentState!.validate()) return;
     final now = DateTime.now();
     final event = BabyEvent(
@@ -336,6 +404,13 @@ class _EventEditorPageState extends State<EventEditorPage> {
       breastSide: _isTimed ? _side : null,
       amountMl: widget.type == BabyEventType.bottle ? _amountMl : null,
       diaperKind: widget.type == BabyEventType.diaper ? _diaperKind : null,
+      foods: isMeal ? _mealFoods : const [],
+      texture: isMeal ? _texture : null,
+      amountGrams: isMeal ? _amountGrams : null,
+      hadReaction: isMeal && _hadReaction,
+      reactionNote: isMeal && _hadReaction
+          ? _reactionController.text.trim()
+          : null,
       measurement: _isMeasurement
           ? double.parse(_measurementController.text.replaceAll(',', '.'))
           : null,
@@ -343,6 +418,98 @@ class _EventEditorPageState extends State<EventEditorPage> {
     if (_sessionOwned) widget.pumpingGuide.forget();
     Navigator.of(context).pop(event);
   }
+
+  List<Widget> _mealSection(BuildContext context) => [
+    const _SectionTitle(
+      title: 'Aliments goûtés',
+      subtitle: 'Indiquez comment bébé a accueilli chaque aliment.',
+    ),
+    const SizedBox(height: 12),
+    for (final item in _mealFoods)
+      _MealFoodTile(
+        key: ValueKey('meal-food-${item.foodId}'),
+        food: _food(item.foodId),
+        liking: item.liking,
+        onLiking: (liking) => setState(() {
+          _mealFoods = [
+            for (final other in _mealFoods)
+              other.foodId == item.foodId
+                  ? other.copyWith(liking: liking)
+                  : other,
+          ];
+        }),
+        onRemove: () => setState(
+          () => _mealFoods = [
+            for (final other in _mealFoods)
+              if (other.foodId != item.foodId) other,
+          ],
+        ),
+      ),
+    OutlinedButton.icon(
+      onPressed: _pickFoods,
+      icon: const Icon(Icons.add_rounded),
+      label: Text(
+        _mealFoods.isEmpty ? 'Choisir des aliments' : 'Modifier les aliments',
+      ),
+    ),
+    const SizedBox(height: 24),
+    const _SectionTitle(title: 'Texture', subtitle: 'Texture proposée.'),
+    const SizedBox(height: 12),
+    Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      children: [
+        for (final texture in MealTexture.values)
+          ChoiceChip(
+            label: Text(texture.label),
+            selected: _texture == texture,
+            onSelected: (_) => setState(() => _texture = texture),
+          ),
+      ],
+    ),
+    const SizedBox(height: 24),
+    const _SectionTitle(
+      title: 'Quantité mangée',
+      subtitle: 'En grammes (g), environ.',
+    ),
+    const SizedBox(height: 12),
+    DropdownButtonFormField<int?>(
+      initialValue: _amountGrams,
+      decoration: const InputDecoration(
+        labelText: 'Quantité',
+        prefixIcon: Icon(Icons.scale_outlined),
+      ),
+      items: [
+        const DropdownMenuItem<int?>(value: null, child: Text('N/A')),
+        for (final grams in mealAmountChoices)
+          DropdownMenuItem<int?>(value: grams, child: Text('$grams g')),
+      ],
+      onChanged: (value) => setState(() => _amountGrams = value),
+    ),
+    const SizedBox(height: 24),
+    const _SectionTitle(
+      title: 'Réaction',
+      subtitle: 'Rougeurs, boutons, vomissements, gonflement…',
+    ),
+    const SizedBox(height: 4),
+    SwitchListTile(
+      contentPadding: EdgeInsets.zero,
+      title: const Text('Réaction observée'),
+      value: _hadReaction,
+      onChanged: (value) => setState(() => _hadReaction = value),
+    ),
+    if (_hadReaction)
+      TextField(
+        controller: _reactionController,
+        maxLines: 3,
+        minLines: 1,
+        textCapitalization: TextCapitalization.sentences,
+        decoration: const InputDecoration(
+          labelText: 'Description de la réaction',
+          prefixIcon: Icon(Icons.warning_amber_rounded),
+        ),
+      ),
+  ];
 
   @override
   Widget build(BuildContext context) {
@@ -473,6 +640,7 @@ class _EventEditorPageState extends State<EventEditorPage> {
                     setState(() => _diaperKind = selection.first),
               ),
             ],
+            if (widget.type == BabyEventType.meal) ..._mealSection(context),
             if (widget.type == BabyEventType.bottle) ...[
               const _SectionTitle(
                 title: 'Quantité bue',
@@ -564,6 +732,80 @@ class _EventEditorPageState extends State<EventEditorPage> {
       ),
     );
   }
+}
+
+/// Quantités proposées pour un repas : par 5 g jusqu'à 50 g, puis par 10 g.
+final mealAmountChoices = [
+  for (var g = 5; g <= 50; g += 5) g,
+  for (var g = 60; g <= 300; g += 10) g,
+];
+
+class _MealFoodTile extends StatelessWidget {
+  const _MealFoodTile({
+    required this.food,
+    required this.liking,
+    required this.onLiking,
+    required this.onRemove,
+    super.key,
+  });
+
+  final Food food;
+  final FoodLiking liking;
+  final ValueChanged<FoodLiking> onLiking;
+  final VoidCallback onRemove;
+
+  @override
+  Widget build(BuildContext context) => Card(
+    margin: const EdgeInsets.only(bottom: 10),
+    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+    child: Padding(
+      padding: const EdgeInsets.fromLTRB(12, 8, 4, 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              CircleAvatar(
+                radius: 16,
+                backgroundColor: food.category.tint,
+                child: Icon(
+                  food.category.icon,
+                  size: 18,
+                  color: const Color(0xFF49352F),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  food.name,
+                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              IconButton(
+                tooltip: 'Retirer ${food.name}',
+                onPressed: onRemove,
+                icon: const Icon(Icons.close_rounded),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Padding(
+            padding: const EdgeInsets.only(right: 8),
+            child: SegmentedButton<FoodLiking>(
+              showSelectedIcon: false,
+              segments: FoodLiking.values
+                  .map((l) => ButtonSegment(value: l, label: Text(l.label)))
+                  .toList(),
+              selected: {liking},
+              onSelectionChanged: (selection) => onLiking(selection.first),
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
 }
 
 class _GuidedStatus extends StatelessWidget {
