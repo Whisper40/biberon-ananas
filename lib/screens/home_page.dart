@@ -908,7 +908,7 @@ class _ActivePumpingBannerState extends State<ActivePumpingBanner> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final progress = PumpingProgress(
-      PumpingPlan.forStart(widget.session.startedAt),
+      widget.session.plan,
       widget.session.startedAt,
       DateTime.now(),
     );
