@@ -166,21 +166,25 @@ void main() {
 
     await tester.tap(find.text('Démarrer'));
     await tester.pump();
-    expect(find.text('Étape 1/2 · Préparation'), findsOneWidget);
+    expect(find.text('Préparation'), findsOneWidget);
     expect(guide.calls, containsAll(['start', 'screen:true']));
 
     await _wait(tester, 1200);
-    expect(find.text('Étape 2/2 · Tirage'), findsOneWidget);
+    expect(find.text('Encore'), findsOneWidget);
 
     await _wait(tester, 2200);
-    expect(find.textContaining('Étape'), findsNothing);
+    expect(find.text('Encore'), findsNothing);
+    expect(find.text('Préparation'), findsNothing);
     expect(guide.calls, contains('screen:false'));
     expect(guide.calls, isNot(contains('cancel')));
     // La séance reste mémorisée tant qu'elle n'est pas validée.
     expect(guide.calls, isNot(contains('forget')));
     await tester.pumpAndSettle(const Duration(seconds: 5));
 
-    await tester.ensureVisible(find.text('Valider et ouvrir le journal'));
+    await tester.scrollUntilVisible(
+      find.text('Valider et ouvrir le journal'),
+      200,
+    );
     await tester.pumpAndSettle();
     await tester.tap(find.text('Valider et ouvrir le journal'));
     await tester.pumpAndSettle();
@@ -203,7 +207,10 @@ void main() {
     await tester.pumpAndSettle(const Duration(seconds: 5));
 
     expect(find.text('00:15:00'), findsOneWidget);
-    await tester.ensureVisible(find.text('Valider et ouvrir le journal'));
+    await tester.scrollUntilVisible(
+      find.text('Valider et ouvrir le journal'),
+      200,
+    );
     await tester.pumpAndSettle();
     await tester.tap(find.text('Valider et ouvrir le journal'));
     await tester.pumpAndSettle();
@@ -229,14 +236,15 @@ void main() {
     // En revenant, la séance reprend là où elle en est.
     await tester.tap(find.text('open'));
     await tester.pumpAndSettle(const Duration(seconds: 1));
-    expect(find.text('Étape 1/2 · Préparation'), findsOneWidget);
+    expect(find.text('Préparation'), findsOneWidget);
   });
 
   testWidgets('ne reprend pas la séance d’un autre enfant', (tester) async {
     final guide = _FakeGuide(active: DateTime.now(), babyId: 'baby-2');
     await _openEditor(tester, guide, const PumpingPlan(), (_) {});
     await tester.pump(const Duration(seconds: 1));
-    expect(find.textContaining('Étape'), findsNothing);
+    expect(find.text('Préparation'), findsNothing);
+    expect(find.text('Encore'), findsNothing);
     expect(find.text('Démarrer'), findsOneWidget);
   });
 }

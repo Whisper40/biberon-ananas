@@ -7,6 +7,7 @@ import '../data/food_catalog.dart';
 import '../models/baby_event.dart';
 import '../models/food.dart';
 import '../services/pumping_guide.dart';
+import '../theme.dart';
 import 'food_picker_page.dart';
 
 class EventEditorPage extends StatefulWidget {
@@ -574,11 +575,12 @@ class _EventEditorPageState extends State<EventEditorPage> {
                       ] else
                         Text(
                           _formatClock(_currentDuration),
-                          style: Theme.of(context).textTheme.displaySmall
+                          style: Theme.of(context).textTheme.displayMedium
                               ?.copyWith(
-                                fontFeatures: const [],
-                                fontWeight: FontWeight.w700,
-                                fontFamily: 'monospace',
+                                color: AnanasColors.ink,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
                               ),
                         ),
                       const SizedBox(height: 16),
@@ -594,8 +596,12 @@ class _EventEditorPageState extends State<EventEditorPage> {
                             ),
                             label: Text(_running ? 'Arrêter' : 'Démarrer'),
                             style: FilledButton.styleFrom(
+                              minimumSize: const Size(160, 56),
                               backgroundColor: _running
-                                  ? Theme.of(context).colorScheme.error
+                                  ? AnanasColors.cream
+                                  : null,
+                              foregroundColor: _running
+                                  ? AnanasColors.danger
                                   : null,
                             ),
                           ),
@@ -819,51 +825,149 @@ class _GuidedStatus extends StatelessWidget {
     final preparing = progress.phase == PumpingPhase.preparation;
     final plan = progress.plan;
     final remaining = progress.remainingInPhase;
+    final seconds = (remaining.inMilliseconds / 1000).ceil();
     final String hint;
     if (preparing) {
-      hint = 'Le tirage démarrera automatiquement.';
+      hint = 'puis tirage automatique';
     } else if (plan.halfway == null || progress.halfwayPassed) {
-      hint = 'Arrêt automatique à la fin.';
+      final end = DateTime.now().add(remaining);
+      hint =
+          'fin prévue à ${end.hour.toString().padLeft(2, '0')}:${end.minute.toString().padLeft(2, '0')}';
     } else {
-      hint = 'Annonce à ${plan.halfway!.inMinutes} min.';
+      hint = 'annonce à ${plan.halfway!.inMinutes} min';
     }
     return Column(
       children: [
-        Text(
-          preparing ? 'Étape 1/2 · Préparation' : 'Étape 2/2 · Tirage',
-          style: theme.textTheme.titleMedium?.copyWith(
-            fontWeight: FontWeight.w700,
-            color: theme.colorScheme.primary,
+        Row(
+          children: [
+            Expanded(
+              child: _PhaseChip(
+                label: 'Prépa · ${plan.preparation.inMinutes} min',
+                active: preparing,
+                done: !preparing,
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: _PhaseChip(
+                label: 'Tirage · ${plan.pumping.inMinutes} min',
+                active: !preparing,
+                done: false,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 20),
+        SizedBox.square(
+          dimension: 240,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              CircularProgressIndicator(
+                value: progress.phaseFraction.clamp(0, 1).toDouble(),
+                strokeWidth: 18,
+                strokeCap: StrokeCap.round,
+                color: preparing ? AnanasColors.leaf : AnanasColors.pineapple,
+                backgroundColor: AnanasColors.pineappleSoft,
+              ),
+              Center(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      preparing ? 'Préparation' : 'Encore',
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        color: AnanasColors.inkMuted,
+                      ),
+                    ),
+                    Text(
+                      '${(seconds ~/ 60).toString().padLeft(2, '0')}:${(seconds % 60).toString().padLeft(2, '0')}',
+                      style: theme.textTheme.displayLarge?.copyWith(
+                        color: AnanasColors.ink,
+                        fontSize: 56,
+                        height: 1.1,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                    Text(
+                      hint,
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        color: AnanasColors.inkMuted,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
           ),
         ),
-        const SizedBox(height: 8),
-        Text(
-          _formatClock((remaining.inMilliseconds / 1000).ceil()),
-          style: theme.textTheme.displaySmall?.copyWith(
-            fontWeight: FontWeight.w700,
-            fontFamily: 'monospace',
+        if (!preparing) ...[
+          const SizedBox(height: 12),
+          Text(
+            'Tirage : ${_formatClock(progress.pumpingElapsed.inSeconds)}',
+            style: theme.textTheme.bodyMedium,
           ),
-        ),
-        Text('restantes', style: theme.textTheme.bodySmall),
-        const SizedBox(height: 12),
-        ClipRRect(
-          borderRadius: BorderRadius.circular(8),
-          child: LinearProgressIndicator(
-            value: progress.phaseFraction.clamp(0, 1).toDouble(),
-            minHeight: 10,
-          ),
-        ),
-        const SizedBox(height: 8),
-        Text(
-          preparing
-              ? hint
-              : 'Tirage : ${_formatClock(progress.pumpingElapsed.inSeconds)} · $hint',
-          textAlign: TextAlign.center,
-          style: theme.textTheme.bodyMedium,
-        ),
+        ],
       ],
     );
   }
+}
+
+class _PhaseChip extends StatelessWidget {
+  const _PhaseChip({
+    required this.label,
+    required this.active,
+    required this.done,
+  });
+
+  final String label;
+  final bool active;
+  final bool done;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+    decoration: BoxDecoration(
+      color: active
+          ? AnanasColors.pineapple
+          : done
+          ? AnanasColors.leafSoft
+          : AnanasColors.cream,
+      borderRadius: BorderRadius.circular(16),
+    ),
+    child: Row(
+      children: [
+        if (done)
+          const Icon(
+            Icons.check_rounded,
+            size: 18,
+            color: AnanasColors.leafDark,
+          )
+        else
+          Container(
+            width: 10,
+            height: 10,
+            decoration: BoxDecoration(
+              color: active ? AnanasColors.ink : AnanasColors.inkMuted,
+              shape: BoxShape.circle,
+            ),
+          ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 14,
+              fontWeight: active ? FontWeight.w800 : FontWeight.w700,
+              color: done ? AnanasColors.leafDark : AnanasColors.ink,
+            ),
+          ),
+        ),
+      ],
+    ),
+  );
 }
 
 class _DateTimeCard extends StatelessWidget {
