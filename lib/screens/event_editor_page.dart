@@ -7,6 +7,7 @@ import '../data/food_catalog.dart';
 import '../models/baby_event.dart';
 import '../models/food.dart';
 import '../services/pumping_guide.dart';
+import '../widgets/ambient_noise_line.dart';
 import '../theme.dart';
 import 'food_picker_page.dart';
 
@@ -612,7 +613,10 @@ class _EventEditorPageState extends State<EventEditorPage> {
                   child: Column(
                     children: [
                       if (progress != null) ...[
-                        _GuidedStatus(progress: progress),
+                        _GuidedStatus(
+                          progress: progress,
+                          guide: widget.pumpingGuide,
+                        ),
                         const SizedBox(height: 16),
                         Row(
                           mainAxisAlignment: MainAxisAlignment.center,
@@ -703,6 +707,16 @@ class _EventEditorPageState extends State<EventEditorPage> {
                           textAlign: TextAlign.center,
                           style: Theme.of(context).textTheme.bodySmall,
                         ),
+                      ],
+                      if (_isGuided) ...[
+                        const SizedBox(height: 8),
+                        TextButton.icon(
+                          onPressed: widget.pumpingGuide.playTestAnnouncement,
+                          icon: const Icon(Icons.volume_up_rounded),
+                          label: const Text('Tester le son des annonces'),
+                        ),
+                        if (progress == null)
+                          AmbientNoiseLine(guide: widget.pumpingGuide),
                       ],
                     ],
                   ),
@@ -896,9 +910,10 @@ class _MealFoodTile extends StatelessWidget {
 }
 
 class _GuidedStatus extends StatelessWidget {
-  const _GuidedStatus({required this.progress});
+  const _GuidedStatus({required this.progress, required this.guide});
 
   final PumpingProgress progress;
+  final PumpingGuide guide;
 
   @override
   Widget build(BuildContext context) {
@@ -989,6 +1004,8 @@ class _GuidedStatus extends StatelessWidget {
             style: theme.textTheme.bodyMedium,
           ),
         ],
+        const SizedBox(height: 4),
+        AmbientNoiseLine(guide: guide),
       ],
     );
   }

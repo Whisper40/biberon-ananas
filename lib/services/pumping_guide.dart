@@ -104,6 +104,25 @@ class PumpingSession {
   PumpingPlan get plan => planFrom(PumpingPlan.forStart);
 }
 
+/// Dernière mesure du bruit ambiant faite par le téléphone, et volume des
+/// annonces qui en découle.
+class AmbientNoiseReading {
+  const AmbientNoiseReading({
+    required this.decibels,
+    required this.label,
+    required this.percent,
+  });
+
+  final double decibels;
+
+  /// calme, normale ou bruyante.
+  final String label;
+  final int percent;
+
+  String get summary =>
+      'Ambiance $label (${decibels.round()} dB) · annonces à $percent %';
+}
+
 /// Lance et mémorise une séance guidée, et confie les alertes à Android.
 class PumpingGuide {
   const PumpingGuide();
@@ -199,6 +218,26 @@ class PumpingGuide {
     await forget();
     await _invoke('cancel');
   }
+
+  /// Dernière mesure du bruit ambiant, ou rien (micro refusé, pas encore mesuré).
+  Future<AmbientNoiseReading?> ambientNoise() async {
+    try {
+      final value = await _channel.invokeMapMethod<String, Object?>('ambient');
+      if (value == null) return null;
+      return AmbientNoiseReading(
+        decibels: (value['decibels']! as num).toDouble(),
+        label: value['label']! as String,
+        percent: (value['percent']! as num).toInt(),
+      );
+    } on MissingPluginException {
+      return null;
+    } on PlatformException {
+      return null;
+    }
+  }
+
+  /// Joue une annonce d'essai au volume qui serait choisi maintenant.
+  Future<void> playTestAnnouncement() => _invoke('testAnnouncement');
 
   Future<void> keepScreenOn(bool enabled) =>
       _invoke('keepScreenOn', {'enabled': enabled});

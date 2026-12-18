@@ -30,6 +30,9 @@ object PumpingAlarms {
     const val STEP_HALFWAY = "halfway"
     const val STEP_DONE = "done"
 
+    /** Annonce d'essai, lancée depuis l'application pour écouter le volume. */
+    const val STEP_TEST = "test"
+
     private val STEPS = listOf(STEP_PREPARATION_DONE, STEP_HALFWAY, STEP_DONE)
 
     fun schedule(
@@ -39,9 +42,8 @@ object PumpingAlarms {
         pumpingMillis: Long,
         halfwayMillis: Long,
     ) {
-        cancel(context)
+        cancelAlarms(context)
         ensureChannels(context)
-        ensureAlarmVolume(context)
         val pumpingStart = startMillis + preparationMillis
         val end = pumpingStart + pumpingMillis
         val triggers = buildMap {
@@ -58,15 +60,22 @@ object PumpingAlarms {
         }
         if (now < pumpingStart) {
             showProgress(context, "Préparation au tirage", "Le tirage démarre automatiquement.", pumpingStart)
+            PumpingSessionService.start(context, "Préparation au tirage", "Le tirage démarre automatiquement.", pumpingStart, end)
         } else if (now < end) {
             showProgress(context, "Tirage en cours", "Arrêt automatique à la fin.", end)
+            PumpingSessionService.start(context, "Tirage en cours", "Arrêt automatique à la fin.", end, end)
         }
     }
 
     fun cancel(context: Context) {
+        cancelAlarms(context)
+        PumpingSessionService.stop(context)
+        notificationManager(context).cancel(PROGRESS_NOTIFICATION_ID)
+    }
+
+    private fun cancelAlarms(context: Context) {
         val alarmManager = context.getSystemService(AlarmManager::class.java)
         STEPS.forEach { step -> alarmManager.cancel(alarmIntent(context, step, 0L, 0, 0)) }
-        notificationManager(context).cancel(PROGRESS_NOTIFICATION_ID)
     }
 
     private fun setAlarm(
@@ -151,9 +160,8 @@ object PumpingAlarms {
         manager.createNotificationChannel(progress)
     }
 
-    fun showProgress(context: Context, title: String, text: String, phaseEnd: Long) {
-        if (!canNotify(context)) return
-        val notification = Notification.Builder(context, PROGRESS_CHANNEL)
+    fun progressNotification(context: Context, title: String, text: String, phaseEnd: Long): Notification =
+        Notification.Builder(context, PROGRESS_CHANNEL)
             .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
             .setContentTitle(title)
             .setContentText(text)
@@ -167,7 +175,10 @@ object PumpingAlarms {
             .setContentIntent(openAppIntent(context))
             .setCategory(Notification.CATEGORY_PROGRESS)
             .build()
-        notificationManager(context).notify(PROGRESS_NOTIFICATION_ID, notification)
+
+    fun showProgress(context: Context, title: String, text: String, phaseEnd: Long) {
+        if (!canNotify(context)) return
+        notificationManager(context).notify(PROGRESS_NOTIFICATION_ID, progressNotification(context, title, text, phaseEnd))
     }
 
     fun showAlert(context: Context, title: String, text: String) {
@@ -183,61 +194,44 @@ object PumpingAlarms {
         notificationManager(context).notify(ALERT_NOTIFICATION_ID, notification)
     }
 
-    /** Entre 23 h et 7 h, le volume des annonces est fixé à 40 %. */
-    fun isQuietHours(calendar: Calendar = Calendar.getInstance()): Boolean {
-        val hour = calendar.get(Calendar.HOUR_OF_DAY)
-        return hour >= 23 || hour < 7
-    }
+    fun isQuietHours(calendar: Calendar = Calendar.getInstance()): Boolean =
+        AnnouncementVolume.isQuietHours(calendar.get(Calendar.HOUR_OF_DAY))
 
-    /** Au lancement, en journée : remonte le volume du réveil à 70 % s'il est plus bas. */
-    fun ensureAlarmVolume(context: Context) {
-        if (isQuietHours()) return
-        try {
-            val audio = context.getSystemService(AudioManager::class.java)
-            val target = volumeFor(audio, DAY_VOLUME)
-            if (audio.getStreamVolume(AudioManager.STREAM_ALARM) < target) {
-                audio.setStreamVolume(AudioManager.STREAM_ALARM, target, 0)
-            }
-        } catch (_: Exception) {
-        }
-    }
+    /** Volume du réveil avant l'annonce, à rétablir ensuite. */
+    class VolumeChange(val previous: Int, val applied: Int, val maxIndex: Int)
 
     /**
-     * Règle le volume du réveil pour une annonce : 40 % la nuit (23 h - 7 h),
-     * au moins 70 % le reste du temps. Renvoie le volume à rétablir ensuite.
+     * Règle le volume du réveil pour une annonce selon le bruit ambiant mesuré
+     * (voir [AnnouncementVolume]). Le réglage précédent est rétabli après.
      */
-    fun applyAnnouncementVolume(context: Context): Int? = try {
+    fun applyAnnouncementVolume(context: Context, ambient: AmbientNoise.Level?): VolumeChange? = try {
         val audio = context.getSystemService(AudioManager::class.java)
         val previous = audio.getStreamVolume(AudioManager.STREAM_ALARM)
-        val target = if (isQuietHours()) {
-            volumeFor(audio, NIGHT_VOLUME)
-        } else {
-            maxOf(previous, volumeFor(audio, DAY_VOLUME))
-        }
+        val max = audio.getStreamMaxVolume(AudioManager.STREAM_ALARM)
+        val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+        val target = AnnouncementVolume.streamIndex(AnnouncementVolume.ratio(ambient?.decibels, hour), max)
         if (target != previous) audio.setStreamVolume(AudioManager.STREAM_ALARM, target, 0)
-        previous
+        VolumeChange(previous, target, max)
     } catch (_: Exception) {
         null
     }
 
-    fun restoreAlarmVolume(context: Context, volume: Int) {
-        // En journée, le volume reste à 70 % comme au lancement ; la nuit, on
-        // rétablit le réglage précédent pour ne pas modifier le réveil du matin.
-        if (!isQuietHours()) return
+    fun restoreAlarmVolume(context: Context, change: VolumeChange) {
         try {
             context.getSystemService(AudioManager::class.java)
-                .setStreamVolume(AudioManager.STREAM_ALARM, volume, 0)
+                .setStreamVolume(AudioManager.STREAM_ALARM, change.previous, 0)
         } catch (_: Exception) {
         }
     }
 
-    private fun volumeFor(audio: AudioManager, ratio: Double): Int {
-        val max = audio.getStreamMaxVolume(AudioManager.STREAM_ALARM)
-        return Math.ceil(max * ratio).toInt().coerceIn(1, max)
+    /** Joue une annonce d'essai, comme une vraie (mesure du bruit comprise). */
+    fun playTestAnnouncement(context: Context) {
+        context.sendBroadcast(
+            Intent(context, PumpingAlarmReceiver::class.java)
+                .setAction("com.biberon.biberon_ananas.PUMPING_$STEP_TEST")
+                .putExtra(EXTRA_STEP, STEP_TEST),
+        )
     }
-
-    private const val DAY_VOLUME = 0.7
-    private const val NIGHT_VOLUME = 0.4
 
     fun cancelProgress(context: Context) {
         notificationManager(context).cancel(PROGRESS_NOTIFICATION_ID)

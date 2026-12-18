@@ -90,6 +90,10 @@ jobs:
         if: steps.signing.outputs.configured != 'true'
         run: flutter build apk --debug
 
+      - name: Test Android volume rules
+        working-directory: android
+        run: ./gradlew :app:testDebugUnitTest
+
       - name: Select APK artifact
         id: apk
         shell: bash
