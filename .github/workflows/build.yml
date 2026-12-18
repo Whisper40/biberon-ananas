@@ -40,6 +40,11 @@ jobs:
       - name: Test
         run: flutter test
 
+      - name: Test Android volume rules
+        run: |
+          flutter build apk --debug
+          cd android && ./gradlew :app:testDebugUnitTest
+
       - name: Check signing configuration
         id: signing
         shell: bash

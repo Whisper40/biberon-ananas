@@ -15,32 +15,16 @@ import kotlin.math.sqrt
 
 /**
  * Mesure le bruit ambiant au micro pendant un court instant pour régler le
- * volume des annonces : calme 30 %, normal 50 %, bruyant 70 % (40 % au plus
- * entre 23 h et 7 h). Rien n'est enregistré : seul le niveau est conservé.
+ * volume des annonces (voir [AnnouncementVolume]). Rien n'est enregistré :
+ * seul le niveau est conservé.
  */
 object AmbientNoise {
-    /** Ambiance mesurée : niveau approximatif en dB et volume d'annonce associé. */
+    /** Niveau approximatif mesuré, en dB. */
     data class Level(val decibels: Double, val measuredAt: Long) {
-        val label: String
-            get() = when {
-                decibels < QUIET_BELOW_DB -> "calme"
-                decibels < LOUD_FROM_DB -> "normale"
-                else -> "bruyante"
-            }
-
-        fun volumeRatio(quietHours: Boolean): Double {
-            val ratio = when {
-                decibels < QUIET_BELOW_DB -> 0.3
-                decibels < LOUD_FROM_DB -> 0.5
-                else -> 0.7
-            }
-            return if (quietHours) minOf(ratio, NIGHT_MAX_RATIO) else ratio
-        }
+        val ambience: AnnouncementVolume.Ambience
+            get() = AnnouncementVolume.ambienceFor(decibels)
     }
 
-    const val QUIET_BELOW_DB = 45.0
-    const val LOUD_FROM_DB = 65.0
-    const val NIGHT_MAX_RATIO = 0.4
     const val MEASURE_MS = 1_200L
 
     /** Une mesure plus ancienne ne reflète plus l'ambiance (séance terminée). */
@@ -61,10 +45,13 @@ object AmbientNoise {
         context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 
     /**
-     * Android coupe le micro (silence) aux applications en arrière-plan : on ne
-     * mesure que si l'application est à l'écran, sinon la pièce paraîtrait calme.
+     * Android coupe le micro (silence) aux applications en arrière-plan. On ne
+     * mesure que si l'application est à l'écran, ou si le service de la séance
+     * (type micro) tourne, ce qui garde l'accès écran verrouillé. Sinon la
+     * pièce paraîtrait calme à tort.
      */
-    fun canMeasureNow(context: Context): Boolean = MainActivity.isVisible && hasPermission(context)
+    fun canMeasureNow(context: Context): Boolean =
+        (MainActivity.isVisible || PumpingSessionService.isRunning) && hasPermission(context)
 
     /** Mesure en tâche de fond ; [onResult] est appelé sur le fil principal (null si impossible). */
     fun measure(context: Context, onResult: (Level?) -> Unit) {

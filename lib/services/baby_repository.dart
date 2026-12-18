@@ -2,23 +2,28 @@ import 'dart:convert';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../data/food_catalog.dart';
 import '../models/baby.dart';
 import '../models/baby_event.dart';
+import '../models/food.dart';
 
 const babiesStorageKey = 'biberon_ananas_babies_v1';
 const eventsStorageKey = 'biberon_ananas_events_v1';
 const activeBabyStorageKey = 'biberon_ananas_active_baby_v1';
+const customFoodsStorageKey = 'biberon_ananas_custom_foods_v1';
 
 class BabyBackup {
   const BabyBackup({
     required this.babies,
     required this.events,
     required this.activeBabyId,
+    this.customFoods = const [],
   });
 
   final List<Baby> babies;
   final List<BabyEvent> events;
   final String? activeBabyId;
+  final List<Food> customFoods;
 }
 
 class BabyRepository {
@@ -29,7 +34,18 @@ class BabyRepository {
   SharedPreferences? _preferences;
   final List<Baby> _babies = [];
   final List<BabyEvent> _events = [];
+  final List<Food> _customFoods = [];
   String? _activeBabyId;
+
+  /// Aliments ajoutés par l'utilisateur, communs à tous les enfants.
+  List<Food> get customFoods => List.unmodifiable(_customFoods);
+
+  /// Catalogue complet : aliments Ciqual puis aliments personnalisés.
+  List<Food> get foods => [...ciqualFoods, ..._customFoods];
+
+  Food foodById(String id) =>
+      foods.where((food) => food.id == id).firstOrNull ??
+      Food(id: id, name: 'Aliment supprimé', category: FoodCategory.other);
 
   List<Baby> get babies => List.unmodifiable(_babies);
   List<BabyEvent> get events => List.unmodifiable(_events);
@@ -51,6 +67,14 @@ class BabyRepository {
         _decodeList(
           _preferences!.getString(eventsStorageKey),
           BabyEvent.fromJson,
+        ),
+      );
+    _customFoods
+      ..clear()
+      ..addAll(
+        _decodeList(
+          _preferences!.getString(customFoodsStorageKey),
+          Food.fromJson,
         ),
       );
     _activeBabyId = _preferences!.getString(activeBabyStorageKey);
@@ -107,6 +131,22 @@ class BabyRepository {
     await _persist();
   }
 
+  Future<Food> addCustomFood({
+    required String name,
+    required FoodCategory category,
+    Set<Allergen> allergens = const {},
+  }) async {
+    final food = Food(
+      id: 'custom_${DateTime.now().microsecondsSinceEpoch}',
+      name: name.trim(),
+      category: category,
+      allergens: allergens,
+    );
+    _customFoods.add(food);
+    await _persist();
+    return food;
+  }
+
   Future<void> deleteEvent(String id) async {
     _events.removeWhere((event) => event.id == id);
     await _persist();
@@ -124,6 +164,7 @@ class BabyRepository {
       'activeBabyId': activeBaby?.id,
       'babies': _babies.map((baby) => baby.toJson()).toList(),
       'events': _events.map((event) => event.toJson()).toList(),
+      'customFoods': _customFoods.map((food) => food.toJson()).toList(),
     };
     return const JsonEncoder.withIndent('  ').convert(payload);
   }
@@ -176,6 +217,13 @@ class BabyRepository {
           'Un événement de la sauvegarde ne correspond à aucun profil enfant.',
         );
       }
+      final rawFoods = decoded['customFoods'];
+      final customFoods = rawFoods is List
+          ? rawFoods.map((raw) {
+              if (raw is! Map) throw const FormatException('Aliment invalide.');
+              return Food.fromJson(Map<String, dynamic>.from(raw));
+            }).toList()
+          : <Food>[];
       final activeBabyId = decoded['activeBabyId'] as String?;
       if (activeBabyId != null && !babyIds.contains(activeBabyId)) {
         throw const FormatException(
@@ -186,6 +234,7 @@ class BabyRepository {
         babies: babies,
         events: events,
         activeBabyId: activeBabyId,
+        customFoods: customFoods,
       );
     } on FormatException {
       rethrow;
@@ -210,6 +259,9 @@ class BabyRepository {
     _events
       ..clear()
       ..addAll(backup.events);
+    _customFoods
+      ..clear()
+      ..addAll(backup.customFoods);
     _activeBabyId =
         backup.activeBabyId != null && babyIds.contains(backup.activeBabyId)
         ? backup.activeBabyId
@@ -225,6 +277,10 @@ class BabyRepository {
     await _preferences!.setString(
       eventsStorageKey,
       jsonEncode(_events.map((event) => event.toJson()).toList()),
+    );
+    await _preferences!.setString(
+      customFoodsStorageKey,
+      jsonEncode(_customFoods.map((food) => food.toJson()).toList()),
     );
     if (_activeBabyId != null) {
       await _preferences!.setString(activeBabyStorageKey, _activeBabyId!);

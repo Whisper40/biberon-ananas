@@ -53,7 +53,8 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Bonjour, Zoé'), findsOneWidget);
-    expect(find.text('Ajouter un événement'), findsOneWidget);
+    expect(find.text('Ajouter'), findsOneWidget);
+    expect(find.text('Dernier repas'), findsOneWidget);
     expect(find.byType(NavigationBar), findsOneWidget);
 
     await tester.tap(find.byTooltip('Enfants et préférences'));

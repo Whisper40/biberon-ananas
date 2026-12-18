@@ -3,6 +3,7 @@ enum BabyEventType {
   bottle('Biberon'),
   pumping('Tirage de lait'),
   diaper('Couche'),
+  meal('Repas'),
   weight('Poids'),
   height('Taille');
 
@@ -51,6 +52,55 @@ enum DiaperKind {
         );
 }
 
+/// Texture proposée lors d'un repas de diversification.
+enum MealTexture {
+  smooth('Lisse'),
+  mashed('Écrasé'),
+  lumpy('Petits morceaux'),
+  pieces('Morceaux');
+
+  const MealTexture(this.label);
+
+  final String label;
+
+  static MealTexture? fromJson(Object? value) =>
+      MealTexture.values.where((t) => t.name == value).firstOrNull;
+}
+
+/// Accueil réservé par bébé à un aliment.
+enum FoodLiking {
+  liked('Aimé'),
+  mixed('Mitigé'),
+  refused('Refusé');
+
+  const FoodLiking(this.label);
+
+  final String label;
+
+  static FoodLiking fromJson(Object? value) => FoodLiking.values.firstWhere(
+    (l) => l.name == value,
+    orElse: () => FoodLiking.liked,
+  );
+}
+
+/// Aliment goûté pendant un repas, avec l'accueil que bébé lui a réservé.
+class MealFood {
+  const MealFood({required this.foodId, this.liking = FoodLiking.liked});
+
+  final String foodId;
+  final FoodLiking liking;
+
+  MealFood copyWith({FoodLiking? liking}) =>
+      MealFood(foodId: foodId, liking: liking ?? this.liking);
+
+  Map<String, Object?> toJson() => {'foodId': foodId, 'liking': liking.name};
+
+  factory MealFood.fromJson(Map<String, dynamic> json) => MealFood(
+    foodId: json['foodId'] as String,
+    liking: FoodLiking.fromJson(json['liking']),
+  );
+}
+
 class BabyEvent {
   const BabyEvent({
     required this.id,
@@ -63,6 +113,11 @@ class BabyEvent {
     this.amountMl,
     this.measurement,
     this.diaperKind,
+    this.foods = const [],
+    this.texture,
+    this.amountGrams,
+    this.hadReaction = false,
+    this.reactionNote,
   });
 
   final String id;
@@ -76,6 +131,13 @@ class BabyEvent {
   final double? measurement;
   final DiaperKind? diaperKind;
 
+  /// Repas : aliments goûtés, texture, quantité (g) et éventuelle réaction.
+  final List<MealFood> foods;
+  final MealTexture? texture;
+  final int? amountGrams;
+  final bool hadReaction;
+  final String? reactionNote;
+
   Map<String, Object?> toJson() => {
     'id': id,
     'babyId': babyId,
@@ -87,6 +149,13 @@ class BabyEvent {
     'amountMl': amountMl,
     'measurement': measurement,
     'diaperKind': diaperKind?.name,
+    if (type == BabyEventType.meal) ...{
+      'foods': foods.map((food) => food.toJson()).toList(),
+      'texture': texture?.name,
+      'amountGrams': amountGrams,
+      'hadReaction': hadReaction,
+      'reactionNote': reactionNote,
+    },
   };
 
   factory BabyEvent.fromJson(Map<String, dynamic> json) => BabyEvent(
@@ -100,5 +169,13 @@ class BabyEvent {
     amountMl: (json['amountMl'] as num?)?.toInt(),
     measurement: (json['measurement'] as num?)?.toDouble(),
     diaperKind: DiaperKind.fromJson(json['diaperKind']),
+    foods: [
+      for (final raw in (json['foods'] as List?) ?? const [])
+        if (raw is Map) MealFood.fromJson(Map<String, dynamic>.from(raw)),
+    ],
+    texture: MealTexture.fromJson(json['texture']),
+    amountGrams: (json['amountGrams'] as num?)?.toInt(),
+    hadReaction: json['hadReaction'] == true,
+    reactionNote: json['reactionNote'] as String?,
   );
 }

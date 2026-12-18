@@ -49,6 +49,10 @@ class PumpingAlarmReceiver : BroadcastReceiver() {
                     )
                 }
             }
+            PumpingAlarms.STEP_TEST -> {
+                speech = "Voici le volume des annonces."
+                notify = {}
+            }
             PumpingAlarms.STEP_DONE -> {
                 speech = "Tirage terminé."
                 notify = {
@@ -58,7 +62,10 @@ class PumpingAlarmReceiver : BroadcastReceiver() {
             }
             else -> return
         }
-        Announcement(appContext, speech, notify, goAsync()).start()
+        // La séance est finie après l'annonce de fin : le micro n'est plus utile.
+        val onFinished: () -> Unit =
+            if (step == PumpingAlarms.STEP_DONE) ({ PumpingSessionService.stop(appContext) }) else ({})
+        Announcement(appContext, speech, notify, onFinished, goAsync()).start()
     }
 
 }
@@ -66,13 +73,14 @@ class PumpingAlarmReceiver : BroadcastReceiver() {
 /**
  * Une annonce : chant d'oiseau puis voix. Tout est gardé en mémoire jusqu'à la
  * fin (sinon Android peut libérer le lecteur en pleine lecture), le processeur
- * reste éveillé, et le volume du réveil est rétabli ensuite. Si l'application
- * est à l'écran, le bruit ambiant est mesuré juste avant pour régler le volume.
+ * reste éveillé, et le volume du réveil est rétabli ensuite. Le bruit ambiant
+ * est mesuré juste avant pour régler le volume (voir [AnnouncementVolume]).
  */
 private class Announcement(
     private val context: Context,
     private val text: String,
     private val notify: () -> Unit,
+    private val onFinished: () -> Unit,
     private val pending: BroadcastReceiver.PendingResult,
 ) {
     private val handler = Handler(Looper.getMainLooper())
@@ -98,8 +106,8 @@ private class Announcement(
         handler.postDelayed({ finish() }, MAX_DURATION_MS)
         tts = TextToSpeech(context) { status -> handler.post { onTtsInit(status) } }
 
-        // Application à l'écran : le bruit est mesuré juste avant de sonner.
-        // Sinon, on garde la mesure faite au lancement du tirage.
+        // Le bruit est mesuré juste avant de sonner (application à l'écran ou
+        // service de séance actif). Sinon, on garde la mesure du lancement.
         AmbientNoise.measure(context) { fresh -> afterMeasure(fresh) }
         // Au cas où le micro ne répondrait pas : on sonne quand même.
         handler.postDelayed({ afterMeasure(null) }, MEASURE_TIMEOUT_MS)
@@ -213,6 +221,10 @@ private class Announcement(
         tts?.shutdown()
         tts = null
         volumeChange?.let { PumpingAlarms.restoreAlarmVolume(context, it) }
+        try {
+            onFinished()
+        } catch (_: Exception) {
+        }
         wakeLock?.let { if (it.isHeld) it.release() }
         active.remove(this)
         pending.finish()

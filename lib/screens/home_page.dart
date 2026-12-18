@@ -7,12 +7,16 @@ import 'package:flutter/material.dart';
 
 import '../models/baby.dart';
 import '../models/baby_event.dart';
+import '../models/food.dart';
 import '../services/baby_repository.dart';
 import '../services/pumping_guide.dart';
 import '../services/update_checker.dart';
-import '../widgets/ambient_noise_line.dart';
+import '../theme.dart';
+import '../widgets/pineapple_mark.dart';
 import 'baby_form_page.dart';
+import 'diversity_page.dart';
 import 'event_editor_page.dart';
+import 'food_picker_page.dart';
 import 'journal_page.dart';
 
 class HomePage extends StatefulWidget {
@@ -73,9 +77,26 @@ class _HomePageState extends State<HomePage> {
     if (mounted) setState(() {});
   }
 
-  Future<void> _openEvent(BabyEventType type, {BabyEvent? event}) async {
+  Future<Food?> _createFood(BuildContext context) async {
+    final input = await showCustomFoodDialog(context);
+    if (input == null) return null;
+    final food = await widget.repository.addCustomFood(
+      name: input.name,
+      category: input.category,
+      allergens: input.allergens,
+    );
+    if (mounted) setState(() {});
+    return food;
+  }
+
+  Future<void> _openEvent(
+    BabyEventType type, {
+    BabyEvent? event,
+    List<String> foodIds = const [],
+  }) async {
     final baby = _activeBaby;
     if (baby == null) return;
+    final fromDiversity = _tab == 2;
     final result = await Navigator.of(context).push<BabyEvent>(
       MaterialPageRoute(
         builder: (_) => EventEditorPage(
@@ -83,6 +104,9 @@ class _HomePageState extends State<HomePage> {
           type: type,
           event: event,
           pumpingGuide: widget.pumpingGuide,
+          foods: widget.repository.foods,
+          onCreateFood: _createFood,
+          initialFoodIds: foodIds,
         ),
       ),
     );
@@ -91,6 +115,7 @@ class _HomePageState extends State<HomePage> {
     await widget.repository.saveEvent(result);
     if (!mounted) return;
     setState(() {
+      if (fromDiversity) return;
       _tab = 1;
       if (event == null) {
         _journalFilter = null;
@@ -240,11 +265,24 @@ class _HomePageState extends State<HomePage> {
     final events = widget.repository.eventsForBaby(baby.id);
     return Scaffold(
       appBar: AppBar(
-        title: Text(_tab == 0 ? 'Bonjour, ${baby.name}' : 'Journal'),
+        toolbarHeight: _tab == 0 ? 84 : kToolbarHeight,
+        titleSpacing: 20,
+        title: _tab == 0
+            ? TodayHeader(baby: baby)
+            : Text(_tab == 1 ? 'Journal' : 'Diversité'),
         actions: [
           PopupMenuButton<String>(
             tooltip: 'Enfants et préférences',
             onSelected: _selectMenuItem,
+            icon: Container(
+              width: 44,
+              height: 44,
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: const Icon(Icons.person_outline_rounded),
+            ),
             itemBuilder: (context) => [
               for (final child in widget.repository.babies)
                 PopupMenuItem<String>(
@@ -304,7 +342,7 @@ class _HomePageState extends State<HomePage> {
                 ),
             ],
           ),
-          const SizedBox(width: 8),
+          const SizedBox(width: 12),
         ],
       ),
       body: Column(
@@ -315,7 +353,6 @@ class _HomePageState extends State<HomePage> {
             ActivePumpingBanner(
               session: _pumpingSession!,
               onTap: () => _openEvent(BabyEventType.pumping),
-              guide: widget.pumpingGuide,
             ),
           Expanded(
             child: IndexedStack(
@@ -326,6 +363,8 @@ class _HomePageState extends State<HomePage> {
                   events: events,
                   onAddEvent: (type) => _openEvent(type),
                   onOpenJournal: () => setState(() => _tab = 1),
+                  onOpenDiversity: () => setState(() => _tab = 2),
+                  foodName: (id) => widget.repository.foodById(id).name,
                 ),
                 JournalPage(
                   key: ValueKey(
@@ -335,38 +374,57 @@ class _HomePageState extends State<HomePage> {
                   initialFilter: _journalFilter,
                   onEdit: (event) => _openEvent(event.type, event: event),
                   onDelete: _deleteEvent,
+                  foodName: (id) => widget.repository.foodById(id).name,
+                ),
+                DiversityPage(
+                  key: ValueKey('diversity-${baby.id}'),
+                  foods: widget.repository.foods,
+                  events: events,
+                  onAddMeal: (foodIds) =>
+                      _openEvent(BabyEventType.meal, foodIds: foodIds),
+                  onCreateFood: () => _createFood(context),
                 ),
               ],
             ),
           ),
         ],
       ),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _tab,
-        onDestinationSelected: (index) => setState(() => _tab = index),
-        destinations: const [
-          NavigationDestination(
-            icon: Icon(Icons.home_outlined),
-            selectedIcon: Icon(Icons.home_rounded),
-            label: 'Aujourd’hui',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.auto_stories_outlined),
-            selectedIcon: Icon(Icons.auto_stories_rounded),
-            label: 'Journal',
-          ),
-        ],
+      bottomNavigationBar: ClipRRect(
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+        child: NavigationBar(
+          selectedIndex: _tab,
+          onDestinationSelected: (index) => setState(() => _tab = index),
+          destinations: const [
+            NavigationDestination(
+              icon: Icon(Icons.home_outlined),
+              selectedIcon: Icon(Icons.home_rounded),
+              label: 'Aujourd’hui',
+            ),
+            NavigationDestination(
+              icon: Icon(Icons.auto_stories_outlined),
+              selectedIcon: Icon(Icons.auto_stories_rounded),
+              label: 'Journal',
+            ),
+            NavigationDestination(
+              icon: Icon(Icons.restaurant_menu_outlined),
+              selectedIcon: Icon(Icons.restaurant_menu_rounded),
+              label: 'Diversité',
+            ),
+          ],
+        ),
       ),
     );
   }
 }
 
-class TodayPage extends StatelessWidget {
+class TodayPage extends StatefulWidget {
   const TodayPage({
     required this.baby,
     required this.events,
     required this.onAddEvent,
     required this.onOpenJournal,
+    required this.onOpenDiversity,
+    required this.foodName,
     super.key,
   });
 
@@ -374,206 +432,297 @@ class TodayPage extends StatelessWidget {
   final List<BabyEvent> events;
   final ValueChanged<BabyEventType> onAddEvent;
   final VoidCallback onOpenJournal;
+  final VoidCallback onOpenDiversity;
+  final String Function(String foodId) foodName;
+
+  @override
+  State<TodayPage> createState() => _TodayPageState();
+}
+
+class _TodayPageState extends State<TodayPage> {
+  Timer? _ticker;
+
+  @override
+  void initState() {
+    super.initState();
+    _ticker = Timer.periodic(
+      const Duration(seconds: 30),
+      (_) => mounted ? setState(() {}) : null,
+    );
+  }
+
+  @override
+  void dispose() {
+    _ticker?.cancel();
+    super.dispose();
+  }
+
+  static bool _isFeed(BabyEvent event) =>
+      event.type == BabyEventType.breastfeeding ||
+      event.type == BabyEventType.bottle;
 
   @override
   Widget build(BuildContext context) {
-    final today = DateTime.now();
+    final now = DateTime.now();
+    final events = widget.events;
     final todayEvents = events
-        .where(
-          (event) =>
-              event.startedAt.year == today.year &&
-              event.startedAt.month == today.month &&
-              event.startedAt.day == today.day,
-        )
+        .where((event) => _sameDay(event.startedAt, now))
         .toList();
-    final feedCount = todayEvents
-        .where(
-          (event) =>
-              event.type == BabyEventType.breastfeeding ||
-              event.type == BabyEventType.bottle,
-        )
-        .length;
-    final lastFeed = todayEvents
-        .where(
-          (event) =>
-              event.type == BabyEventType.breastfeeding ||
-              event.type == BabyEventType.bottle,
-        )
-        .firstOrNull;
+    int countToday(bool Function(BabyEvent) test) =>
+        todayEvents.where(test).length;
+    final lastFeed = events.where(_isFeed).firstOrNull;
+    final meals = events.where((e) => e.type == BabyEventType.meal).toList();
+    final tastedFoods = {
+      for (final meal in meals)
+        for (final food in meal.foods) food.foodId,
+    };
+    final lastFoodId = meals.firstOrNull?.foods.firstOrNull?.foodId;
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(20, 16, 20, 28),
+      padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
       children: [
-        Container(
-          padding: const EdgeInsets.all(22),
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              colors: [
-                Theme.of(context).colorScheme.primaryContainer,
-                const Color(0xFFFFE9DD),
-              ],
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-            ),
-            borderRadius: BorderRadius.circular(28),
-          ),
-          child: Row(
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      _dateLabel(today),
-                      style: Theme.of(context).textTheme.labelLarge,
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      'Comment va ${baby.name} ?',
-                      style: Theme.of(context).textTheme.headlineSmall
-                          ?.copyWith(fontWeight: FontWeight.w800),
-                    ),
-                    const SizedBox(height: 6),
-                    Text('${_ageLabel(baby.birthDate, today)} de bonheur'),
-                  ],
-                ),
-              ),
-              const Icon(Icons.child_friendly_rounded, size: 58),
-            ],
-          ),
-        ),
-        const SizedBox(height: 24),
+        _LastFeedCard(lastFeed: lastFeed, now: now),
+        const SizedBox(height: 12),
         Row(
           children: [
             Expanded(
               child: _SummaryCard(
-                icon: Icons.restaurant_rounded,
-                value: '$feedCount',
-                label: feedCount == 1
-                    ? 'repas aujourd’hui'
-                    : 'repas aujourd’hui',
+                value: '${countToday(_isFeed)}',
+                label: 'repas',
               ),
             ),
-            const SizedBox(width: 12),
+            const SizedBox(width: 10),
             Expanded(
               child: _SummaryCard(
-                icon: Icons.schedule_rounded,
-                value: lastFeed == null ? '—' : _timeLabel(lastFeed.startedAt),
-                label: 'dernier repas',
+                value: '${countToday((e) => e.type == BabyEventType.diaper)}',
+                label: 'couches',
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: _SummaryCard(
+                value: '${countToday((e) => e.type == BabyEventType.pumping)}',
+                label: 'tirages',
               ),
             ),
           ],
         ),
-        const SizedBox(height: 28),
+        const SizedBox(height: 20),
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            Text(
-              'Ajouter un événement',
-              style: Theme.of(
-                context,
-              ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800),
-            ),
-            IconButton(
-              onPressed: onOpenJournal,
-              tooltip: 'Voir le journal',
-              icon: const Icon(Icons.arrow_forward_rounded),
+            Text('Ajouter', style: Theme.of(context).textTheme.titleLarge),
+            TextButton(
+              onPressed: widget.onOpenJournal,
+              child: const Text('Voir le journal'),
             ),
           ],
         ),
-        const SizedBox(height: 8),
+        const SizedBox(height: 4),
         GridView.builder(
           itemCount: BabyEventType.values.length,
           shrinkWrap: true,
           physics: const NeverScrollableScrollPhysics(),
           gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-            crossAxisCount: 2,
-            crossAxisSpacing: 12,
-            mainAxisSpacing: 12,
-            childAspectRatio: 1.38,
+            crossAxisCount: 4,
+            crossAxisSpacing: 10,
+            mainAxisSpacing: 10,
+            mainAxisExtent: 96,
           ),
           itemBuilder: (context, index) {
             final type = BabyEventType.values[index];
-            return _EventActionCard(type: type, onTap: () => onAddEvent(type));
+            return _EventActionCard(
+              type: type,
+              onTap: () => widget.onAddEvent(type),
+            );
           },
         ),
-        const SizedBox(height: 24),
-        Card(
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(22),
-          ),
-          child: ListTile(
-            contentPadding: const EdgeInsets.symmetric(
-              horizontal: 18,
-              vertical: 8,
+        const SizedBox(height: 16),
+        Material(
+          color: const Color(0xFFE6F4D7),
+          borderRadius: BorderRadius.circular(20),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: widget.onOpenDiversity,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 14, 12, 14),
+              child: Row(
+                children: [
+                  const Icon(
+                    Icons.restaurant_menu_rounded,
+                    color: AnanasColors.leafDark,
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Diversification',
+                          style: Theme.of(context).textTheme.titleSmall
+                              ?.copyWith(fontWeight: FontWeight.w800),
+                        ),
+                        Text(
+                          tastedFoods.isEmpty
+                              ? 'Aucun aliment goûté pour l’instant'
+                              : '${tastedFoods.length} aliment${tastedFoods.length == 1 ? '' : 's'} goûté${tastedFoods.length == 1 ? '' : 's'}${lastFoodId == null ? '' : ' · dernier : ${widget.foodName(lastFoodId).toLowerCase()}'}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ],
+                    ),
+                  ),
+                  const Icon(
+                    Icons.chevron_right_rounded,
+                    color: AnanasColors.leafDark,
+                  ),
+                ],
+              ),
             ),
-            leading: const CircleAvatar(
-              child: Icon(Icons.auto_stories_rounded),
-            ),
-            title: const Text('Tout le suivi de la journée'),
-            subtitle: Text(
-              '${todayEvents.length} événement${todayEvents.length == 1 ? '' : 's'} enregistré${todayEvents.length == 1 ? '' : 's'}',
-            ),
-            trailing: const Icon(Icons.chevron_right_rounded),
-            onTap: onOpenJournal,
           ),
         ),
       ],
     );
   }
+}
 
-  static String _dateLabel(DateTime date) =>
-      '${date.day.toString().padLeft(2, '0')}/${date.month.toString().padLeft(2, '0')}/${date.year}';
+/// En-tête de l'écran Aujourd'hui : ananas, date et salutation.
+class TodayHeader extends StatelessWidget {
+  const TodayHeader({required this.baby, super.key});
 
-  static String _timeLabel(DateTime date) =>
-      '${date.hour.toString().padLeft(2, '0')}:${date.minute.toString().padLeft(2, '0')}';
+  final Baby baby;
 
-  static String _ageLabel(DateTime birth, DateTime now) {
-    final months =
-        (now.year - birth.year) * 12 +
-        now.month -
-        birth.month -
-        (now.day < birth.day ? 1 : 0);
-    if (months <= 0) {
-      final days = now.difference(birth).inDays;
-      return '${days < 0 ? 0 : days} jour${days == 1 ? '' : 's'}';
-    }
-    final years = months ~/ 12;
-    final remainingMonths = months % 12;
-    if (years == 0) return '$months mois';
-    if (remainingMonths == 0) return '$years an${years == 1 ? '' : 's'}';
-    return '$years an${years == 1 ? '' : 's'} et $remainingMonths mois';
+  @override
+  Widget build(BuildContext context) {
+    final now = DateTime.now();
+    return Row(
+      children: [
+        const PineappleMark(),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                '${_weekdays[now.weekday - 1]} ${now.day} ${_months[now.month - 1]} · ${_ageLabel(baby.birthDate, now)}',
+                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                  color: AnanasColors.inkMuted,
+                  fontWeight: FontWeight.w600,
+                ),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              Text(
+                'Bonjour, ${baby.name}',
+                style: Theme.of(context).textTheme.headlineSmall,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
   }
 }
 
-class _SummaryCard extends StatelessWidget {
-  const _SummaryCard({
-    required this.icon,
-    required this.value,
-    required this.label,
-  });
+class _LastFeedCard extends StatelessWidget {
+  const _LastFeedCard({required this.lastFeed, required this.now});
 
-  final IconData icon;
+  final BabyEvent? lastFeed;
+  final DateTime now;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final feed = lastFeed;
+    return Card(
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
+      child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              feed == null ? 'Dernier repas' : 'Dernier repas il y a',
+              style: theme.textTheme.titleSmall?.copyWith(
+                color: AnanasColors.inkMuted,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            Text(
+              feed == null
+                  ? '—'
+                  : _elapsedLabel(now.difference(feed.startedAt)),
+              style: theme.textTheme.displayMedium?.copyWith(
+                color: AnanasColors.ink,
+                height: 1.1,
+              ),
+            ),
+            const SizedBox(height: 6),
+            if (feed == null)
+              const Text('Aucun repas enregistré pour l’instant.')
+            else
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 4,
+                    ),
+                    decoration: BoxDecoration(
+                      color: _eventStyle(feed.type).tint,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      _feedLabel(feed),
+                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                  Text(_whenLabel(feed.startedAt, now)),
+                ],
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  static String _feedLabel(BabyEvent feed) => switch (feed.type) {
+    BabyEventType.bottle when feed.amountMl != null =>
+      'Biberon ${feed.amountMl} ml',
+    BabyEventType.breastfeeding when feed.breastSide != null =>
+      'Allaitement · ${feed.breastSide == BreastSide.both ? 'les deux seins' : 'sein ${feed.breastSide!.label.toLowerCase()}'}',
+    _ => feed.type.label,
+  };
+}
+
+class _SummaryCard extends StatelessWidget {
+  const _SummaryCard({required this.value, required this.label});
+
   final String value;
   final String label;
 
   @override
   Widget build(BuildContext context) => Card(
-    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
     child: Padding(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.all(14),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(icon, color: Theme.of(context).colorScheme.primary),
-          const SizedBox(height: 10),
+          Text(value, style: Theme.of(context).textTheme.headlineMedium),
           Text(
-            value,
-            style: Theme.of(
-              context,
-            ).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w800),
+            '$label aujourd’hui',
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+              color: AnanasColors.inkMuted,
+              fontWeight: FontWeight.w600,
+            ),
           ),
-          Text(label, style: Theme.of(context).textTheme.bodySmall),
         ],
       ),
     ),
@@ -588,56 +737,35 @@ class _EventActionCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final (icon, tint) = switch (type) {
-      BabyEventType.breastfeeding => (
-        Icons.child_care_rounded,
-        const Color(0xFFFCE3E2),
-      ),
-      BabyEventType.bottle => (
-        Icons.local_drink_rounded,
-        const Color(0xFFE2F0FF),
-      ),
-      BabyEventType.pumping => (
-        Icons.water_drop_rounded,
-        const Color(0xFFE8E2FF),
-      ),
-      BabyEventType.diaper => (
-        Icons.baby_changing_station_rounded,
-        const Color(0xFFFFF4C7),
-      ),
-      BabyEventType.weight => (
-        Icons.monitor_weight_rounded,
-        const Color(0xFFFFEBCD),
-      ),
-      BabyEventType.height => (Icons.height_rounded, const Color(0xFFE1F2E8)),
-    };
+    final style = _eventStyle(type);
     return Card(
       clipBehavior: Clip.antiAlias,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
       child: InkWell(
         onTap: onTap,
         child: Padding(
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 10),
           child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              CircleAvatar(
-                backgroundColor: tint,
-                child: Icon(icon, color: const Color(0xFF49352F)),
+              Container(
+                width: 44,
+                height: 44,
+                decoration: BoxDecoration(
+                  color: style.tint,
+                  borderRadius: BorderRadius.circular(15),
+                ),
+                child: Icon(style.icon, color: AnanasColors.ink, size: 22),
               ),
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      type.label,
-                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ),
-                  const Icon(Icons.add_circle_outline_rounded, size: 20),
-                ],
+              const SizedBox(height: 6),
+              Text(
+                type == BabyEventType.pumping ? 'Tirage' : type.label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                ),
               ),
             ],
           ),
@@ -647,18 +775,112 @@ class _EventActionCard extends StatelessWidget {
   }
 }
 
+({IconData icon, Color tint}) _eventStyle(BabyEventType type) => switch (type) {
+  BabyEventType.breastfeeding => (
+    icon: Icons.child_care_rounded,
+    tint: const Color(0xFFFCE3E2),
+  ),
+  BabyEventType.bottle => (
+    icon: Icons.local_drink_rounded,
+    tint: const Color(0xFFE2F0FF),
+  ),
+  BabyEventType.pumping => (
+    icon: Icons.water_drop_rounded,
+    tint: const Color(0xFFE8E2FF),
+  ),
+  BabyEventType.diaper => (
+    icon: Icons.baby_changing_station_rounded,
+    tint: const Color(0xFFFFF4C7),
+  ),
+  BabyEventType.meal => (
+    icon: Icons.restaurant_rounded,
+    tint: const Color(0xFFE6F4D7),
+  ),
+  BabyEventType.weight => (
+    icon: Icons.monitor_weight_rounded,
+    tint: const Color(0xFFFFEBCD),
+  ),
+  BabyEventType.height => (
+    icon: Icons.height_rounded,
+    tint: const Color(0xFFE1F2E8),
+  ),
+};
+
+const _weekdays = [
+  'Lundi',
+  'Mardi',
+  'Mercredi',
+  'Jeudi',
+  'Vendredi',
+  'Samedi',
+  'Dimanche',
+];
+const _months = [
+  'janvier',
+  'février',
+  'mars',
+  'avril',
+  'mai',
+  'juin',
+  'juillet',
+  'août',
+  'septembre',
+  'octobre',
+  'novembre',
+  'décembre',
+];
+
+bool _sameDay(DateTime a, DateTime b) =>
+    a.year == b.year && a.month == b.month && a.day == b.day;
+
+String _two(int value) => value.toString().padLeft(2, '0');
+
+String _timeLabel(DateTime date) => '${_two(date.hour)}:${_two(date.minute)}';
+
+String _whenLabel(DateTime date, DateTime now) {
+  if (_sameDay(date, now)) return 'à ${_timeLabel(date)}';
+  if (_sameDay(date, now.subtract(const Duration(days: 1)))) {
+    return 'hier à ${_timeLabel(date)}';
+  }
+  return 'le ${_two(date.day)}/${_two(date.month)} à ${_timeLabel(date)}';
+}
+
+String _elapsedLabel(Duration elapsed) {
+  if (elapsed.isNegative || elapsed.inMinutes < 1) return 'à l’instant';
+  if (elapsed.inHours < 1) return '${elapsed.inMinutes} min';
+  if (elapsed.inDays < 1) {
+    return '${elapsed.inHours} h ${_two(elapsed.inMinutes % 60)}';
+  }
+  return '${elapsed.inDays} j ${elapsed.inHours % 24} h';
+}
+
+String _ageLabel(DateTime birth, DateTime now) {
+  final months =
+      (now.year - birth.year) * 12 +
+      now.month -
+      birth.month -
+      (now.day < birth.day ? 1 : 0);
+  if (months <= 0) {
+    final days = now.difference(birth).inDays;
+    return '${days < 0 ? 0 : days} jour${days == 1 ? '' : 's'}';
+  }
+  final years = months ~/ 12;
+  final remainingMonths = months % 12;
+  if (years == 0) return '$months mois';
+  if (remainingMonths == 0) return '$years an${years == 1 ? '' : 's'}';
+  return '$years an${years == 1 ? '' : 's'} et $remainingMonths mois';
+}
+
 /// Rappel du tirage guidé en cours, visible partout dans l'application.
 class ActivePumpingBanner extends StatefulWidget {
   const ActivePumpingBanner({
     required this.session,
     required this.onTap,
-    this.guide = const PumpingGuide(),
     super.key,
   });
 
   final PumpingSession session;
   final VoidCallback onTap;
-  final PumpingGuide guide;
 
   @override
   State<ActivePumpingBanner> createState() => _ActivePumpingBannerState();
@@ -686,7 +908,7 @@ class _ActivePumpingBannerState extends State<ActivePumpingBanner> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final progress = PumpingProgress(
-      PumpingPlan.forStart(widget.session.startedAt),
+      widget.session.plan,
       widget.session.startedAt,
       DateTime.now(),
     );
@@ -696,63 +918,72 @@ class _ActivePumpingBannerState extends State<ActivePumpingBanner> {
       return '${(seconds ~/ 60).toString().padLeft(2, '0')}:${(seconds % 60).toString().padLeft(2, '0')}';
     }
 
-    final (title, subtitle) = switch (progress.phase) {
-      PumpingPhase.preparation => (
-        'Préparation au tirage',
-        '${clock(remaining)} avant le tirage',
-      ),
-      PumpingPhase.pumping => (
-        'Tirage en cours',
-        '${clock(remaining)} restantes',
-      ),
-      PumpingPhase.done => ('Tirage terminé', 'Touchez pour valider la séance'),
+    final done = progress.phase == PumpingPhase.done;
+    final title = switch (progress.phase) {
+      PumpingPhase.preparation => 'Préparation au tirage',
+      PumpingPhase.pumping => 'Tirage en cours',
+      PumpingPhase.done => 'Tirage terminé',
     };
-    return Material(
-      color: theme.colorScheme.primaryContainer,
-      child: InkWell(
-        onTap: widget.onTap,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 10, 12, 10),
-          child: Row(
-            children: [
-              Icon(
-                progress.phase == PumpingPhase.done
-                    ? Icons.check_circle_rounded
-                    : Icons.timer_rounded,
-                color: theme.colorScheme.onPrimaryContainer,
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      title,
-                      style: theme.textTheme.titleSmall?.copyWith(
-                        fontWeight: FontWeight.w700,
-                        color: theme.colorScheme.onPrimaryContainer,
-                      ),
-                    ),
-                    Text(
-                      subtitle,
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: theme.colorScheme.onPrimaryContainer,
-                      ),
-                    ),
-                    AmbientNoiseLine(
-                      guide: widget.guide,
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: theme.colorScheme.onPrimaryContainer,
-                      ),
-                    ),
-                  ],
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 4, 20, 8),
+      child: Material(
+        color: AnanasColors.leafSoft,
+        borderRadius: BorderRadius.circular(18),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: widget.onTap,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+            child: Row(
+              children: [
+                Icon(
+                  done ? Icons.check_circle_rounded : Icons.timer_outlined,
+                  color: AnanasColors.leaf,
                 ),
-              ),
-              Icon(
-                Icons.chevron_right_rounded,
-                color: theme.colorScheme.onPrimaryContainer,
-              ),
-            ],
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        title,
+                        style: theme.textTheme.titleSmall?.copyWith(
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      if (done)
+                        const Text('Touchez pour valider la séance')
+                      else
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(3),
+                          child: LinearProgressIndicator(
+                            value: progress.phaseFraction
+                                .clamp(0, 1)
+                                .toDouble(),
+                            minHeight: 6,
+                            color: AnanasColors.leaf,
+                            backgroundColor: AnanasColors.leafTrack,
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 12),
+                if (done)
+                  const Icon(
+                    Icons.chevron_right_rounded,
+                    color: AnanasColors.leafDark,
+                  )
+                else
+                  Text(
+                    clock(remaining),
+                    style: theme.textTheme.titleLarge?.copyWith(
+                      color: AnanasColors.leafDark,
+                    ),
+                  ),
+              ],
+            ),
           ),
         ),
       ),

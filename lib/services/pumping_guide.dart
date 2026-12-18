@@ -25,6 +25,13 @@ class PumpingPlan {
   final Duration? halfway;
 
   Duration get total => preparation + pumping;
+
+  /// Durée de tirage réglable avec les touches − et +.
+  static const minPumping = Duration(minutes: 5);
+  static const maxPumping = Duration(minutes: 30);
+
+  PumpingPlan withPumping(Duration value) =>
+      PumpingPlan(preparation: preparation, pumping: value, halfway: halfway);
 }
 
 enum PumpingPhase { preparation, pumping, done }
@@ -74,11 +81,27 @@ class PumpingProgress {
 
 /// Séance guidée mémorisée : elle continue quand on quitte l'écran.
 class PumpingSession {
-  const PumpingSession({required this.startedAt, this.babyId, this.sideName});
+  const PumpingSession({
+    required this.startedAt,
+    this.babyId,
+    this.sideName,
+    this.pumping,
+  });
 
   final DateTime startedAt;
   final String? babyId;
   final String? sideName;
+
+  /// Durée de tirage choisie, si elle diffère de celle par défaut.
+  final Duration? pumping;
+
+  /// Déroulé de la séance : celui par défaut, avec la durée choisie.
+  PumpingPlan planFrom(PumpingPlan Function(DateTime) defaultFor) {
+    final base = defaultFor(startedAt);
+    return pumping == null ? base : base.withPumping(pumping!);
+  }
+
+  PumpingPlan get plan => planFrom(PumpingPlan.forStart);
 }
 
 /// Dernière mesure du bruit ambiant faite par le téléphone, et volume des
@@ -97,7 +120,7 @@ class AmbientNoiseReading {
   final int percent;
 
   String get summary =>
-      'Ambiance $label (${decibels.round()} dB) · alarme à $percent %';
+      'Ambiance $label (${decibels.round()} dB) · annonces à $percent %';
 }
 
 /// Lance et mémorise une séance guidée, et confie les alertes à Android.
@@ -108,6 +131,7 @@ class PumpingGuide {
   static const _storageKey = 'pumping_guided_started_at';
   static const _babyKey = 'pumping_guided_baby';
   static const _sideKey = 'pumping_guided_side';
+  static const _pumpingKey = 'pumping_guided_pumping_millis';
 
   /// Au-delà, une séance oubliée n'est plus reprise.
   static const _resumeWindow = Duration(hours: 2);
@@ -126,6 +150,10 @@ class PumpingGuide {
         startedAt: startedAt,
         babyId: preferences.getString(_babyKey),
         sideName: preferences.getString(_sideKey),
+        pumping: switch (preferences.getInt(_pumpingKey)) {
+          final int millis => Duration(milliseconds: millis),
+          null => null,
+        },
       );
     } catch (_) {
       return null;
@@ -143,14 +171,27 @@ class PumpingGuide {
       await preferences.setInt(_storageKey, startedAt.millisecondsSinceEpoch);
       if (babyId != null) await preferences.setString(_babyKey, babyId);
       if (sideName != null) await preferences.setString(_sideKey, sideName);
+      await preferences.setInt(_pumpingKey, plan.pumping.inMilliseconds);
     } catch (_) {}
-    await _invoke('schedule', {
-      'startMillis': startedAt.millisecondsSinceEpoch,
-      'preparationMillis': plan.preparation.inMilliseconds,
-      'pumpingMillis': plan.pumping.inMilliseconds,
-      'halfwayMillis': plan.halfway?.inMilliseconds ?? 0,
-    });
+    await _schedule(startedAt, plan);
   }
+
+  /// Change la durée du tirage en cours : la fin et l'annonce sont replanifiées.
+  Future<void> adjust(DateTime startedAt, PumpingPlan plan) async {
+    try {
+      final preferences = await SharedPreferences.getInstance();
+      await preferences.setInt(_pumpingKey, plan.pumping.inMilliseconds);
+    } catch (_) {}
+    await _schedule(startedAt, plan);
+  }
+
+  Future<void> _schedule(DateTime startedAt, PumpingPlan plan) =>
+      _invoke('schedule', {
+        'startMillis': startedAt.millisecondsSinceEpoch,
+        'preparationMillis': plan.preparation.inMilliseconds,
+        'pumpingMillis': plan.pumping.inMilliseconds,
+        'halfwayMillis': plan.halfway?.inMilliseconds ?? 0,
+      });
 
   Future<void> updateSide(String sideName) async {
     try {
@@ -168,6 +209,7 @@ class PumpingGuide {
       await preferences.remove(_storageKey);
       await preferences.remove(_babyKey);
       await preferences.remove(_sideKey);
+      await preferences.remove(_pumpingKey);
     } catch (_) {}
   }
 
@@ -193,6 +235,9 @@ class PumpingGuide {
       return null;
     }
   }
+
+  /// Joue une annonce d'essai au volume qui serait choisi maintenant.
+  Future<void> playTestAnnouncement() => _invoke('testAnnouncement');
 
   Future<void> keepScreenOn(bool enabled) =>
       _invoke('keepScreenOn', {'enabled': enabled});

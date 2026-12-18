@@ -31,7 +31,7 @@ void main() {
     );
     await tester.pump();
     expect(
-      find.text('Ambiance normale (52 dB) · alarme à 50 %'),
+      find.text('Ambiance normale (52 dB) · annonces à 50 %'),
       findsOneWidget,
     );
     await tester.pumpWidget(const SizedBox());

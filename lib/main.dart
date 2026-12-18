@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'screens/home_page.dart';
 import 'services/baby_repository.dart';
 import 'services/update_checker.dart';
+import 'theme.dart';
 
 const githubOwner = 'Whisper40';
 const githubRepo = 'biberon-ananas';
@@ -109,8 +110,6 @@ class _BiberonAppState extends State<BiberonApp> {
 
   @override
   Widget build(BuildContext context) {
-    const seed = Color(0xFFB9472E);
-    final scheme = ColorScheme.fromSeed(seedColor: seed);
     return MaterialApp(
       navigatorKey: _navigatorKey,
       title: 'Biberon Ananas',
@@ -118,33 +117,7 @@ class _BiberonAppState extends State<BiberonApp> {
       supportedLocales: const [Locale('fr')],
       localizationsDelegates: GlobalMaterialLocalizations.delegates,
       debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        useMaterial3: true,
-        colorScheme: scheme,
-        scaffoldBackgroundColor: const Color(0xFFFFFBF8),
-        appBarTheme: const AppBarTheme(centerTitle: false),
-        inputDecorationTheme: const InputDecorationTheme(
-          filled: true,
-          fillColor: Colors.white,
-          border: OutlineInputBorder(
-            borderRadius: BorderRadius.all(Radius.circular(18)),
-            borderSide: BorderSide.none,
-          ),
-          enabledBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.all(Radius.circular(18)),
-            borderSide: BorderSide.none,
-          ),
-          focusedBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.all(Radius.circular(18)),
-            borderSide: BorderSide(color: seed, width: 1.5),
-          ),
-        ),
-        cardTheme: const CardThemeData(
-          elevation: 0,
-          margin: EdgeInsets.zero,
-          color: Colors.white,
-        ),
-      ),
+      theme: buildAnanasTheme(),
       home: HomePage(
         repository: widget.repository,
         updateChannel: _updateChannel,
