@@ -40,11 +40,6 @@ jobs:
       - name: Test
         run: flutter test
 
-      - name: Test Android volume rules
-        run: |
-          flutter build apk --debug
-          cd android && ./gradlew :app:testDebugUnitTest
-
       - name: Check signing configuration
         id: signing
         shell: bash
@@ -94,6 +89,10 @@ jobs:
       - name: Build debug APK (signing not configured)
         if: steps.signing.outputs.configured != 'true'
         run: flutter build apk --debug
+
+      - name: Test Android volume rules
+        working-directory: android
+        run: ./gradlew :app:testReleaseUnitTest
 
       - name: Select APK artifact
         id: apk
