@@ -92,7 +92,7 @@ jobs:
 
       - name: Test Android volume rules
         working-directory: android
-        run: ./gradlew :app:testReleaseUnitTest
+        run: ./gradlew :app:testDebugUnitTest
 
       - name: Select APK artifact
         id: apk
