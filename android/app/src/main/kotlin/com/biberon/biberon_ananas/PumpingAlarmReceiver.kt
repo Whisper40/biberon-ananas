@@ -71,7 +71,7 @@ class PumpingAlarmReceiver : BroadcastReceiver() {
 }
 
 /**
- * Une annonce : chant d'oiseau puis voix. Tout est gardé en mémoire jusqu'à la
+ * Une annonce : chant d'oiseau, coup de feu et « kui kui kui » (4 s), puis voix. Tout est gardé en mémoire jusqu'à la
  * fin (sinon Android peut libérer le lecteur en pleine lecture), le processeur
  * reste éveillé, et le volume du réveil est rétabli ensuite. Le bruit ambiant
  * est mesuré juste avant pour régler le volume (voir [AnnouncementVolume]).
@@ -233,9 +233,9 @@ private class Announcement(
     companion object {
         /** Référence forte : empêche Android de libérer une annonce en cours. */
         private val active = mutableSetOf<Announcement>()
-        const val MAX_DURATION_MS = 9_500L
+        const val MAX_DURATION_MS = 11_000L
         const val MEASURE_TIMEOUT_MS = AmbientNoise.MEASURE_MS + 1_000L
-        const val CHIME_TIMEOUT_MS = 4_000L
+        const val CHIME_TIMEOUT_MS = 5_500L
         const val FALLBACK_DURATION_MS = 2_500L
     }
 }
