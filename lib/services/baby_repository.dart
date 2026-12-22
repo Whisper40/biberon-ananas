@@ -34,11 +34,14 @@ class BabyRepository {
   SharedPreferences? _preferences;
   final List<Baby> _babies = [];
   final List<BabyEvent> _events = [];
-  final List<Food> _customFoods = [];
-  String? _activeBabyId;
 
   /// Aliments ajoutés par l'utilisateur, communs à tous les enfants.
-  List<Food> get customFoods => List.unmodifiable(_customFoods);
+  final List<Food> _customFoods = [];
+
+  /// Entrées illisibles, par clé de stockage : elles ne sont pas affichées,
+  /// mais réécrites telles quelles pour ne jamais être perdues.
+  final Map<String, List<Object?>> _unreadable = {};
+  String? _activeBabyId;
 
   /// Catalogue complet : aliments Ciqual puis aliments personnalisés.
   List<Food> get foods => [...ciqualFoods, ..._customFoods];
@@ -56,50 +59,55 @@ class BabyRepository {
 
   Future<void> init() async {
     _preferences ??= await SharedPreferences.getInstance();
+    _unreadable.clear();
+    final babies = await _load(babiesStorageKey, Baby.fromJson);
+    final events = await _load(eventsStorageKey, BabyEvent.fromJson);
+    final foods = await _load(customFoodsStorageKey, Food.fromJson);
     _babies
       ..clear()
-      ..addAll(
-        _decodeList(_preferences!.getString(babiesStorageKey), Baby.fromJson),
-      );
+      ..addAll(babies);
     _events
       ..clear()
-      ..addAll(
-        _decodeList(
-          _preferences!.getString(eventsStorageKey),
-          BabyEvent.fromJson,
-        ),
-      );
+      ..addAll(events);
     _customFoods
       ..clear()
-      ..addAll(
-        _decodeList(
-          _preferences!.getString(customFoodsStorageKey),
-          Food.fromJson,
-        ),
-      );
+      ..addAll(foods);
     _activeBabyId = _preferences!.getString(activeBabyStorageKey);
     if (!_babies.any((baby) => baby.id == _activeBabyId)) {
       _activeBabyId = _babies.isEmpty ? null : _babies.first.id;
     }
   }
 
-  List<T> _decodeList<T>(
-    String? source,
+  Future<List<T>> _load<T>(
+    String key,
     T Function(Map<String, dynamic>) decode,
-  ) {
+  ) async {
+    final source = _preferences!.getString(key);
     if (source == null || source.isEmpty) return <T>[];
+    final Object? decoded;
     try {
-      final decoded = jsonDecode(source);
-      if (decoded is! List) return <T>[];
-      return decoded.whereType<Map<String, dynamic>>().map(decode).toList();
-    } catch (_) {
+      decoded = jsonDecode(source);
+      if (decoded is! List) throw const FormatException('Liste attendue.');
+    } on FormatException {
+      // Contenu entièrement illisible : on en garde une copie avant que le
+      // prochain enregistrement ne le remplace.
+      await _preferences!.setString('${key}_illisible', source);
       return <T>[];
     }
+    final items = <T>[];
+    for (final raw in decoded) {
+      try {
+        items.add(decode(raw as Map<String, dynamic>));
+      } catch (_) {
+        (_unreadable[key] ??= []).add(raw);
+      }
+    }
+    return items;
   }
 
   Future<void> addBaby(Baby baby) async {
     _babies.add(baby);
-    _activeBabyId ??= baby.id;
+    _activeBabyId = baby.id;
     await _persist();
   }
 
@@ -107,6 +115,14 @@ class BabyRepository {
     final index = _babies.indexWhere((candidate) => candidate.id == baby.id);
     if (index < 0) return;
     _babies[index] = baby;
+    await _persist();
+  }
+
+  /// Supprime l'enfant et tous ses événements.
+  Future<void> deleteBaby(String id) async {
+    _babies.removeWhere((baby) => baby.id == id);
+    _events.removeWhere((event) => event.babyId == id);
+    if (_activeBabyId == id) _activeBabyId = _babies.firstOrNull?.id;
     await _persist();
   }
 
@@ -145,6 +161,19 @@ class BabyRepository {
     _customFoods.add(food);
     await _persist();
     return food;
+  }
+
+  Future<void> updateCustomFood(Food food) async {
+    final index = _customFoods.indexWhere((other) => other.id == food.id);
+    if (index < 0) return;
+    _customFoods[index] = food;
+    await _persist();
+  }
+
+  /// Les repas passés gardent l'aliment, affiché « Aliment supprimé ».
+  Future<void> deleteCustomFood(String id) async {
+    _customFoods.removeWhere((food) => food.id == id);
+    await _persist();
   }
 
   Future<void> deleteEvent(String id) async {
@@ -253,6 +282,7 @@ class BabyRepository {
         'La sauvegarde contient des données incohérentes.',
       );
     }
+    _unreadable.clear();
     _babies
       ..clear()
       ..addAll(backup.babies);
@@ -269,18 +299,15 @@ class BabyRepository {
     await _persist();
   }
 
+  Future<void> _store(String key, Iterable<Object?> items) => _preferences!
+      .setString(key, jsonEncode([...items, ...?_unreadable[key]]));
+
   Future<void> _persist() async {
-    await _preferences!.setString(
-      babiesStorageKey,
-      jsonEncode(_babies.map((baby) => baby.toJson()).toList()),
-    );
-    await _preferences!.setString(
-      eventsStorageKey,
-      jsonEncode(_events.map((event) => event.toJson()).toList()),
-    );
-    await _preferences!.setString(
+    await _store(babiesStorageKey, _babies.map((baby) => baby.toJson()));
+    await _store(eventsStorageKey, _events.map((event) => event.toJson()));
+    await _store(
       customFoodsStorageKey,
-      jsonEncode(_customFoods.map((food) => food.toJson()).toList()),
+      _customFoods.map((food) => food.toJson()),
     );
     if (_activeBabyId != null) {
       await _preferences!.setString(activeBabyStorageKey, _activeBabyId!);

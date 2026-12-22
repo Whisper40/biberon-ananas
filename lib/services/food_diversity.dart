@@ -16,7 +16,6 @@ class FoodTasting {
   bool get tasted => meals.isNotEmpty;
   bool get hasReaction => reactions > 0;
   DateTime? get lastTastedAt => meals.firstOrNull?.startedAt;
-  DateTime? get firstTastedAt => meals.lastOrNull?.startedAt;
 
   /// Accueil lors du dernier repas où l'aliment a été proposé.
   FoodLiking? get lastLiking => meals.isEmpty

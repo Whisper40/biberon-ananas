@@ -1,15 +1,14 @@
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-/// Déroulé du tirage guidé : préparation, puis tirage (annonce intermédiaire facultative).
+/// Déroulé du tirage guidé : préparation, puis tirage.
 class PumpingPlan {
   const PumpingPlan({
     this.preparation = const Duration(minutes: 2),
     this.pumping = const Duration(minutes: 15),
-    this.halfway,
   });
 
-  /// Tirage de nuit : 10 min, sans annonce intermédiaire.
+  /// Tirage de nuit : 10 min.
   static const night = PumpingPlan(pumping: Duration(minutes: 10));
 
   /// Entre 1 h et 6 h du matin, le tirage dure 10 min au lieu de 15.
@@ -21,9 +20,6 @@ class PumpingPlan {
   final Duration preparation;
   final Duration pumping;
 
-  /// Annonce intermédiaire (chant d'oiseau et voix), ou aucune.
-  final Duration? halfway;
-
   Duration get total => preparation + pumping;
 
   /// Durée de tirage réglable avec les touches − et +.
@@ -31,7 +27,7 @@ class PumpingPlan {
   static const maxPumping = Duration(minutes: 30);
 
   PumpingPlan withPumping(Duration value) =>
-      PumpingPlan(preparation: preparation, pumping: value, halfway: halfway);
+      PumpingPlan(preparation: preparation, pumping: value);
 }
 
 enum PumpingPhase { preparation, pumping, done }
@@ -74,21 +70,23 @@ class PumpingProgress {
       pumpingElapsed.inMilliseconds / plan.pumping.inMilliseconds,
     PumpingPhase.done => 1,
   };
-
-  bool get halfwayPassed =>
-      plan.halfway != null && pumpingElapsed >= plan.halfway!;
 }
 
-/// Séance guidée mémorisée : elle continue quand on quitte l'écran.
+/// Séance guidée mémorisée jusqu'à sa validation ou son abandon : elle
+/// continue quand on quitte l'écran.
 class PumpingSession {
   const PumpingSession({
     required this.startedAt,
     this.babyId,
     this.sideName,
     this.pumping,
+    this.stoppedAt,
   });
 
   final DateTime startedAt;
+
+  /// Heure d'arrêt par l'utilisateur, si la séance n'est pas allée au bout.
+  final DateTime? stoppedAt;
   final String? babyId;
   final String? sideName;
 
@@ -132,9 +130,7 @@ class PumpingGuide {
   static const _babyKey = 'pumping_guided_baby';
   static const _sideKey = 'pumping_guided_side';
   static const _pumpingKey = 'pumping_guided_pumping_millis';
-
-  /// Au-delà, une séance oubliée n'est plus reprise.
-  static const _resumeWindow = Duration(hours: 2);
+  static const _stoppedKey = 'pumping_guided_stopped_at';
 
   Future<PumpingSession?> activeSession() async {
     try {
@@ -142,16 +138,16 @@ class PumpingGuide {
       final millis = preferences.getInt(_storageKey);
       if (millis == null) return null;
       final startedAt = DateTime.fromMillisecondsSinceEpoch(millis);
-      if (DateTime.now().difference(startedAt) > _resumeWindow) {
-        await forget();
-        return null;
-      }
       return PumpingSession(
         startedAt: startedAt,
         babyId: preferences.getString(_babyKey),
         sideName: preferences.getString(_sideKey),
         pumping: switch (preferences.getInt(_pumpingKey)) {
           final int millis => Duration(milliseconds: millis),
+          null => null,
+        },
+        stoppedAt: switch (preferences.getInt(_stoppedKey)) {
+          final int millis => DateTime.fromMillisecondsSinceEpoch(millis),
           null => null,
         },
       );
@@ -168,15 +164,17 @@ class PumpingGuide {
   }) async {
     try {
       final preferences = await SharedPreferences.getInstance();
+      await preferences.remove(_stoppedKey);
       await preferences.setInt(_storageKey, startedAt.millisecondsSinceEpoch);
       if (babyId != null) await preferences.setString(_babyKey, babyId);
       if (sideName != null) await preferences.setString(_sideKey, sideName);
       await preferences.setInt(_pumpingKey, plan.pumping.inMilliseconds);
     } catch (_) {}
-    await _schedule(startedAt, plan);
+    await _schedule(startedAt, plan, initial: true);
   }
 
-  /// Change la durée du tirage en cours : la fin et l'annonce sont replanifiées.
+  /// Change la durée du tirage en cours : la fin et l'annonce sont
+  /// replanifiées.
   Future<void> adjust(DateTime startedAt, PumpingPlan plan) async {
     try {
       final preferences = await SharedPreferences.getInstance();
@@ -185,13 +183,18 @@ class PumpingGuide {
     await _schedule(startedAt, plan);
   }
 
-  Future<void> _schedule(DateTime startedAt, PumpingPlan plan) =>
-      _invoke('schedule', {
-        'startMillis': startedAt.millisecondsSinceEpoch,
-        'preparationMillis': plan.preparation.inMilliseconds,
-        'pumpingMillis': plan.pumping.inMilliseconds,
-        'halfwayMillis': plan.halfway?.inMilliseconds ?? 0,
-      });
+  /// [initial] : lancement de la séance, qui mesure le bruit et demande les
+  /// autorisations manquantes.
+  Future<void> _schedule(
+    DateTime startedAt,
+    PumpingPlan plan, {
+    bool initial = false,
+  }) => _invoke('schedule', {
+    'startMillis': startedAt.millisecondsSinceEpoch,
+    'preparationMillis': plan.preparation.inMilliseconds,
+    'pumpingMillis': plan.pumping.inMilliseconds,
+    'initial': initial,
+  });
 
   Future<void> updateSide(String sideName) async {
     try {
@@ -210,10 +213,21 @@ class PumpingGuide {
       await preferences.remove(_babyKey);
       await preferences.remove(_sideKey);
       await preferences.remove(_pumpingKey);
+      await preferences.remove(_stoppedKey);
     } catch (_) {}
   }
 
-  /// Interrompt la séance : plus aucune alerte ne sera déclenchée.
+  /// Arrête la séance avant la fin : plus aucune alerte, mais la durée reste
+  /// à valider.
+  Future<void> stop(DateTime stoppedAt) async {
+    try {
+      final preferences = await SharedPreferences.getInstance();
+      await preferences.setInt(_stoppedKey, stoppedAt.millisecondsSinceEpoch);
+    } catch (_) {}
+    await _invoke('cancel');
+  }
+
+  /// Abandonne la séance : plus aucune alerte, et rien à valider.
   Future<void> cancel() async {
     await forget();
     await _invoke('cancel');

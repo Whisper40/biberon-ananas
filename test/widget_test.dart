@@ -63,7 +63,7 @@ void main() {
     expect(find.text('Restaurer une sauvegarde'), findsOneWidget);
   });
 
-  testWidgets('valide un biberon et ouvre le journal filtré', (tester) async {
+  testWidgets('valide un biberon et ouvre le journal', (tester) async {
     tester.view.physicalSize = const Size(900, 1200);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);

@@ -14,7 +14,8 @@ enum BabyEventType {
   static BabyEventType fromJson(Object? value) =>
       BabyEventType.values.firstWhere(
         (type) => type.name == value,
-        orElse: () => BabyEventType.breastfeeding,
+        orElse: () =>
+            throw FormatException('Type d’événement inconnu : $value.'),
       );
 }
 

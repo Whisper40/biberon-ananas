@@ -1,13 +1,14 @@
 import 'package:flutter/material.dart';
 
 import '../models/baby_event.dart';
+import '../utils/labels.dart';
+import '../widgets/event_style.dart';
 
 class JournalPage extends StatefulWidget {
   const JournalPage({
     required this.events,
     required this.onEdit,
     required this.onDelete,
-    this.initialFilter,
     this.foodName = _unknownFood,
     super.key,
   });
@@ -16,7 +17,6 @@ class JournalPage extends StatefulWidget {
   final String Function(String foodId) foodName;
 
   final List<BabyEvent> events;
-  final BabyEventType? initialFilter;
   final ValueChanged<BabyEvent> onEdit;
   final ValueChanged<BabyEvent> onDelete;
 
@@ -27,26 +27,38 @@ class JournalPage extends StatefulWidget {
 class _JournalPageState extends State<JournalPage> {
   BabyEventType? _filter;
 
-  @override
-  void initState() {
-    super.initState();
-    _filter = widget.initialFilter;
-  }
+  /// Période affichée, allongée à la demande.
+  int _days = _step;
+  static const _step = 30;
 
   @override
   Widget build(BuildContext context) {
     final now = DateTime.now();
-    final firstDateTime = now.subtract(const Duration(days: 30));
-    final filtered =
+    final firstDateTime = now.subtract(Duration(days: _days));
+    final matching =
         widget.events
             .where(
               (event) =>
-                  !event.startedAt.isBefore(firstDateTime) &&
                   !event.startedAt.isAfter(now) &&
                   (_filter == null || event.type == _filter),
             )
             .toList()
           ..sort((a, b) => b.startedAt.compareTo(a.startedAt));
+    final filtered = matching
+        .where((event) => !event.startedAt.isBefore(firstDateTime))
+        .toList();
+    // Remonter jusqu'au prochain événement plus ancien, par tranches de 30 jours.
+    final older = matching.elementAtOrNull(filtered.length);
+    final showOlder = older == null
+        ? null
+        : TextButton.icon(
+            onPressed: () => setState(
+              () => _days =
+                  (now.difference(older.startedAt).inDays ~/ _step + 1) * _step,
+            ),
+            icon: const Icon(Icons.history_rounded),
+            label: const Text('Voir plus ancien'),
+          );
 
     return Column(
       children: [
@@ -57,7 +69,7 @@ class _JournalPageState extends State<JournalPage> {
               Align(
                 alignment: Alignment.centerLeft,
                 child: Text(
-                  '30 derniers jours',
+                  '$_days derniers jours',
                   style: Theme.of(context).textTheme.titleMedium?.copyWith(
                     fontWeight: FontWeight.w700,
                   ),
@@ -90,20 +102,29 @@ class _JournalPageState extends State<JournalPage> {
         ),
         Expanded(
           child: filtered.isEmpty
-              ? _EmptyJournal(filter: _filter)
+              ? _EmptyJournal(
+                  filter: _filter,
+                  days: _days,
+                  showOlder: showOlder,
+                )
               : ListView.separated(
                   padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
-                  itemCount: filtered.length,
-                  separatorBuilder: (context, index) => _TimelineGap(
-                    newerEvent: filtered[index],
-                    olderEvent: filtered[index + 1],
-                  ),
-                  itemBuilder: (context, index) => _EventTile(
-                    event: filtered[index],
-                    foodName: widget.foodName,
-                    onEdit: () => widget.onEdit(filtered[index]),
-                    onDelete: () => widget.onDelete(filtered[index]),
-                  ),
+                  itemCount: filtered.length + (showOlder == null ? 0 : 1),
+                  separatorBuilder: (context, index) =>
+                      index + 1 == filtered.length
+                      ? const SizedBox(height: 12)
+                      : _TimelineGap(
+                          newerEvent: filtered[index],
+                          olderEvent: filtered[index + 1],
+                        ),
+                  itemBuilder: (context, index) => index == filtered.length
+                      ? showOlder
+                      : _EventTile(
+                          event: filtered[index],
+                          foodName: widget.foodName,
+                          onEdit: () => widget.onEdit(filtered[index]),
+                          onDelete: () => widget.onDelete(filtered[index]),
+                        ),
                 ),
         ),
       ],
@@ -142,7 +163,7 @@ class _TimelineGap extends StatelessWidget {
           const SizedBox(width: 6),
           Expanded(
             child: Text(
-              '${_durationLabel(elapsed.inSeconds)} depuis ${_dateTimeLabel(olderEvent.startedAt)}',
+              '${_durationLabel(elapsed.inSeconds)} depuis ${dateTimeLabel(olderEvent.startedAt)}',
               style: Theme.of(context).textTheme.bodySmall?.copyWith(
                 color: Theme.of(context).colorScheme.onSurfaceVariant,
               ),
@@ -201,30 +222,7 @@ class _EventTile extends StatelessWidget {
       BabyEventType.height =>
         '${event.measurement?.toStringAsFixed(0) ?? '—'} cm',
     };
-    final (icon, color) = switch (event.type) {
-      BabyEventType.breastfeeding => (
-        Icons.child_care_rounded,
-        const Color(0xFFFCE3E2),
-      ),
-      BabyEventType.bottle => (
-        Icons.local_drink_rounded,
-        const Color(0xFFE2F0FF),
-      ),
-      BabyEventType.pumping => (
-        Icons.water_drop_rounded,
-        const Color(0xFFE8E2FF),
-      ),
-      BabyEventType.diaper => (
-        Icons.baby_changing_station_rounded,
-        const Color(0xFFFFF4C7),
-      ),
-      BabyEventType.weight => (
-        Icons.monitor_weight_rounded,
-        const Color(0xFFFFEBCD),
-      ),
-      BabyEventType.meal => (Icons.restaurant_rounded, const Color(0xFFE6F4D7)),
-      BabyEventType.height => (Icons.height_rounded, const Color(0xFFE1F2E8)),
-    };
+    final style = eventStyle(event.type);
     return Card(
       key: ValueKey('journal-event-${event.id}'),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
@@ -233,8 +231,8 @@ class _EventTile extends StatelessWidget {
         child: Row(
           children: [
             CircleAvatar(
-              backgroundColor: color,
-              child: Icon(icon, color: const Color(0xFF49352F)),
+              backgroundColor: style.tint,
+              child: Icon(style.icon, color: const Color(0xFF49352F)),
             ),
             const SizedBox(width: 12),
             Expanded(
@@ -251,7 +249,7 @@ class _EventTile extends StatelessWidget {
                   Text(details, style: Theme.of(context).textTheme.bodyMedium),
                   const SizedBox(height: 3),
                   Text(
-                    _dateTimeLabel(event.startedAt),
+                    dateTimeLabel(event.startedAt),
                     style: Theme.of(context).textTheme.bodySmall?.copyWith(
                       color: Theme.of(context).colorScheme.onSurfaceVariant,
                     ),
@@ -287,9 +285,15 @@ class _EventTile extends StatelessWidget {
 }
 
 class _EmptyJournal extends StatelessWidget {
-  const _EmptyJournal({required this.filter});
+  const _EmptyJournal({
+    required this.filter,
+    required this.days,
+    required this.showOlder,
+  });
 
   final BabyEventType? filter;
+  final int days;
+  final Widget? showOlder;
 
   @override
   Widget build(BuildContext context) => Center(
@@ -313,18 +317,16 @@ class _EmptyJournal extends StatelessWidget {
           const SizedBox(height: 8),
           Text(
             filter == null
-                ? 'Aucun événement enregistré au cours des 30 derniers jours.'
-                : 'Aucun événement « ${filter!.label.toLowerCase()} » au cours des 30 derniers jours.',
+                ? 'Aucun événement enregistré au cours des $days derniers jours.'
+                : 'Aucun événement « ${filter!.label.toLowerCase()} » au cours des $days derniers jours.',
             textAlign: TextAlign.center,
           ),
+          if (showOlder != null) ...[const SizedBox(height: 12), showOlder!],
         ],
       ),
     ),
   );
 }
-
-String _dateTimeLabel(DateTime date) =>
-    '${date.day.toString().padLeft(2, '0')}/${date.month.toString().padLeft(2, '0')}/${date.year} · ${date.hour.toString().padLeft(2, '0')}:${date.minute.toString().padLeft(2, '0')}';
 
 String _durationLabel(int seconds) {
   final hours = seconds ~/ 3600;

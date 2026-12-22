@@ -46,7 +46,8 @@ android {
 
     defaultConfig {
         applicationId = "com.biberon.biberon_ananas"
-        minSdk = flutter.minSdkVersion
+        // Android 8 : canaux de notification des alertes du tirage.
+        minSdk = maxOf(26, flutter.minSdkVersion)
         targetSdk = flutter.targetSdkVersion
         versionCode = androidVersionCode(flutter.versionName, pubspecBuildNumber)
         versionName = flutter.versionName

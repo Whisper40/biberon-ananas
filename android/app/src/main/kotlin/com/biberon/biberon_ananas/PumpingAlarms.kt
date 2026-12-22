@@ -24,23 +24,20 @@ object PumpingAlarms {
     const val EXTRA_STEP = "step"
     const val EXTRA_PHASE_END = "phase_end"
     const val EXTRA_PUMPING_MINUTES = "pumping_minutes"
-    const val EXTRA_HALFWAY_MINUTES = "halfway_minutes"
 
     const val STEP_PREPARATION_DONE = "preparation_done"
-    const val STEP_HALFWAY = "halfway"
     const val STEP_DONE = "done"
 
     /** Annonce d'essai, lancée depuis l'application pour écouter le volume. */
     const val STEP_TEST = "test"
 
-    private val STEPS = listOf(STEP_PREPARATION_DONE, STEP_HALFWAY, STEP_DONE)
+    private val STEPS = listOf(STEP_PREPARATION_DONE, STEP_DONE)
 
     fun schedule(
         context: Context,
         startMillis: Long,
         preparationMillis: Long,
         pumpingMillis: Long,
-        halfwayMillis: Long,
     ) {
         cancelAlarms(context)
         ensureChannels(context)
@@ -48,15 +45,12 @@ object PumpingAlarms {
         val end = pumpingStart + pumpingMillis
         val triggers = buildMap {
             put(STEP_PREPARATION_DONE, pumpingStart)
-            // Pas d'annonce intermédiaire pour un tirage court (nuit).
-            if (halfwayMillis in 1 until pumpingMillis) put(STEP_HALFWAY, pumpingStart + halfwayMillis)
             put(STEP_DONE, end)
         }
         val pumpingMinutes = (pumpingMillis / 60_000L).toInt()
-        val halfwayMinutes = (halfwayMillis / 60_000L).toInt()
         val now = System.currentTimeMillis()
         triggers.forEach { (step, at) ->
-            if (at > now) setAlarm(context, step, at, end, pumpingMinutes, halfwayMinutes)
+            if (at > now) setAlarm(context, step, at, end, pumpingMinutes)
         }
         if (now < pumpingStart) {
             showProgress(context, "Préparation au tirage", "Le tirage démarre automatiquement.", pumpingStart)
@@ -70,12 +64,13 @@ object PumpingAlarms {
     fun cancel(context: Context) {
         cancelAlarms(context)
         PumpingSessionService.stop(context)
-        notificationManager(context).cancel(PROGRESS_NOTIFICATION_ID)
+        cancelProgress(context)
+        notificationManager(context).cancel(ALERT_NOTIFICATION_ID)
     }
 
     private fun cancelAlarms(context: Context) {
         val alarmManager = context.getSystemService(AlarmManager::class.java)
-        STEPS.forEach { step -> alarmManager.cancel(alarmIntent(context, step, 0L, 0, 0)) }
+        STEPS.forEach { step -> alarmManager.cancel(alarmIntent(context, step, 0L, 0)) }
     }
 
     private fun setAlarm(
@@ -84,10 +79,9 @@ object PumpingAlarms {
         at: Long,
         end: Long,
         pumpingMinutes: Int,
-        halfwayMinutes: Int,
     ) {
         val alarmManager = context.getSystemService(AlarmManager::class.java)
-        val operation = alarmIntent(context, step, end, pumpingMinutes, halfwayMinutes)
+        val operation = alarmIntent(context, step, end, pumpingMinutes)
         val exactAllowed = Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
             alarmManager.canScheduleExactAlarms()
         if (exactAllowed) {
@@ -106,14 +100,12 @@ object PumpingAlarms {
         step: String,
         end: Long,
         pumpingMinutes: Int,
-        halfwayMinutes: Int,
     ): PendingIntent {
         val intent = Intent(context, PumpingAlarmReceiver::class.java)
             .setAction("com.biberon.biberon_ananas.PUMPING_$step")
             .putExtra(EXTRA_STEP, step)
             .putExtra(EXTRA_PHASE_END, end)
             .putExtra(EXTRA_PUMPING_MINUTES, pumpingMinutes)
-            .putExtra(EXTRA_HALFWAY_MINUTES, halfwayMinutes)
         return PendingIntent.getBroadcast(
             context,
             STEPS.indexOf(step),
@@ -194,32 +186,26 @@ object PumpingAlarms {
         notificationManager(context).notify(ALERT_NOTIFICATION_ID, notification)
     }
 
-    fun isQuietHours(calendar: Calendar = Calendar.getInstance()): Boolean =
-        AnnouncementVolume.isQuietHours(calendar.get(Calendar.HOUR_OF_DAY))
-
-    /** Volume du réveil avant l'annonce, à rétablir ensuite. */
-    class VolumeChange(val previous: Int, val applied: Int, val maxIndex: Int)
-
     /**
      * Règle le volume du réveil pour une annonce selon le bruit ambiant mesuré
-     * (voir [AnnouncementVolume]). Le réglage précédent est rétabli après.
+     * (voir [AnnouncementVolume]). Renvoie le réglage précédent, à rétablir après.
      */
-    fun applyAnnouncementVolume(context: Context, ambient: AmbientNoise.Level?): VolumeChange? = try {
+    fun applyAnnouncementVolume(context: Context, ambient: AmbientNoise.Level?): Int? = try {
         val audio = context.getSystemService(AudioManager::class.java)
         val previous = audio.getStreamVolume(AudioManager.STREAM_ALARM)
         val max = audio.getStreamMaxVolume(AudioManager.STREAM_ALARM)
         val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
         val target = AnnouncementVolume.streamIndex(AnnouncementVolume.ratio(ambient?.decibels, hour), max)
         if (target != previous) audio.setStreamVolume(AudioManager.STREAM_ALARM, target, 0)
-        VolumeChange(previous, target, max)
+        previous
     } catch (_: Exception) {
         null
     }
 
-    fun restoreAlarmVolume(context: Context, change: VolumeChange) {
+    fun restoreAlarmVolume(context: Context, previous: Int) {
         try {
             context.getSystemService(AudioManager::class.java)
-                .setStreamVolume(AudioManager.STREAM_ALARM, change.previous, 0)
+                .setStreamVolume(AudioManager.STREAM_ALARM, previous, 0)
         } catch (_: Exception) {
         }
     }

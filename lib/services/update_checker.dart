@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -159,7 +160,9 @@ class UpdateChecker {
         context: context,
         barrierDismissible: false,
         builder: (_) => _DownloadDialog(
-          download: (onProgress) => _download(release.downloadUrl, onProgress),
+          download: (client, onProgress) =>
+              downloadApk(client, release.downloadUrl, onProgress),
+          client: client ?? http.Client(),
         ),
       );
       if (!context.mounted || path == null) return;
@@ -191,37 +194,40 @@ class UpdateChecker {
     }
   }
 
-  Future<String?> _download(
+  /// Télécharge l'APK et renvoie son chemin. Lève une erreur en cas d'échec ;
+  /// fermer [client] interrompt le téléchargement.
+  @visibleForTesting
+  Future<String> downloadApk(
+    http.Client client,
     String url,
     void Function(int received, int total) onProgress,
   ) async {
-    final downloadClient = http.Client();
-    IOSink? sink;
+    final response = await client
+        .send(http.Request('GET', Uri.parse(url)))
+        .timeout(const Duration(seconds: 60));
+    if (response.statusCode != 200) {
+      throw HttpException('Réponse ${response.statusCode}');
+    }
+    final directory = await getApplicationSupportDirectory();
+    final path = '${directory.path}/biberon-ananas-update.apk';
+    // Fichier provisoire : un téléchargement coupé ne passe jamais pour un APK.
+    final partial = File('$path.part');
+    final sink = partial.openWrite();
     try {
-      final response = await downloadClient
-          .send(http.Request('GET', Uri.parse(url)))
-          .timeout(const Duration(seconds: 60));
-      if (response.statusCode != 200) return null;
-      final directory = await getApplicationSupportDirectory();
-      final file = File('${directory.path}/biberon-ananas-update.apk');
-      sink = file.openWrite();
       final total = response.contentLength ?? -1;
       var received = 0;
-      await for (final chunk in response.stream) {
+      await for (final chunk in response.stream.timeout(
+        const Duration(seconds: 60),
+      )) {
         sink.add(chunk);
         received += chunk.length;
         onProgress(received, total);
       }
       await sink.flush();
-      await sink.close();
-      sink = null;
-      return file.path;
-    } catch (_) {
-      return null;
     } finally {
-      await sink?.close();
-      downloadClient.close();
+      await sink.close();
     }
+    return (await partial.rename(path)).path;
   }
 }
 
@@ -266,9 +272,10 @@ class _Version implements Comparable<_Version> {
 }
 
 class _DownloadDialog extends StatefulWidget {
-  const _DownloadDialog({required this.download});
+  const _DownloadDialog({required this.download, required this.client});
 
-  final Future<String?> Function(void Function(int, int)) download;
+  final Future<String> Function(http.Client, void Function(int, int)) download;
+  final http.Client client;
 
   @override
   State<_DownloadDialog> createState() => _DownloadDialogState();
@@ -277,6 +284,7 @@ class _DownloadDialog extends StatefulWidget {
 class _DownloadDialogState extends State<_DownloadDialog> {
   double? _progress;
   bool _finished = false;
+  bool _failed = false;
 
   @override
   void initState() {
@@ -284,12 +292,25 @@ class _DownloadDialogState extends State<_DownloadDialog> {
     _download();
   }
 
+  /// Annuler ferme la fenêtre, et donc la connexion : rien ne continue derrière.
+  @override
+  void dispose() {
+    widget.client.close();
+    super.dispose();
+  }
+
   Future<void> _download() async {
-    final path = await widget.download((received, total) {
-      if (mounted) {
-        setState(() => _progress = total > 0 ? received / total : null);
-      }
-    });
+    final String path;
+    try {
+      path = await widget.download(widget.client, (received, total) {
+        if (mounted) {
+          setState(() => _progress = total > 0 ? received / total : null);
+        }
+      });
+    } catch (_) {
+      if (mounted) setState(() => _failed = true);
+      return;
+    }
     if (!mounted) return;
     setState(() => _finished = true);
     await Future<void>.delayed(const Duration(milliseconds: 250));
@@ -302,9 +323,15 @@ class _DownloadDialogState extends State<_DownloadDialog> {
     content: Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        const Text('Téléchargement de la nouvelle version…'),
-        const SizedBox(height: 16),
-        LinearProgressIndicator(value: _progress),
+        if (_failed)
+          const Text(
+            'Le téléchargement a échoué. Vérifiez votre connexion et votre espace libre, puis réessayez.',
+          )
+        else ...[
+          const Text('Téléchargement de la nouvelle version…'),
+          const SizedBox(height: 16),
+          LinearProgressIndicator(value: _progress),
+        ],
         if (_finished) ...[
           const SizedBox(height: 8),
           const Text('Téléchargement terminé.'),
@@ -314,8 +341,19 @@ class _DownloadDialogState extends State<_DownloadDialog> {
     actions: [
       TextButton(
         onPressed: _finished ? null : () => Navigator.pop(context),
-        child: const Text('Annuler'),
+        child: Text(_failed ? 'Fermer' : 'Annuler'),
       ),
+      if (_failed)
+        FilledButton(
+          onPressed: () {
+            setState(() {
+              _failed = false;
+              _progress = null;
+            });
+            _download();
+          },
+          child: const Text('Réessayer'),
+        ),
     ],
   );
 }

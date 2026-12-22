@@ -39,15 +39,44 @@ class PumpingSessionService : Service() {
                 startForeground(PumpingAlarms.PROGRESS_NOTIFICATION_ID, notification)
             }
         } catch (_: Exception) {
-            // Refusé par Android (micro non autorisé…) : on garde la mesure du lancement.
-            stopSelf()
+            // Micro refusé par Android : on garde la mesure du lancement.
+            isRunning = false
+            stopWithoutMicrophone(title, text, phaseEnd)
             return START_NOT_STICKY
         }
         isRunning = true
+        endsAt = sessionEnd
         // Sécurité : jamais au-delà de la séance, même si l'arrêt n'arrive pas.
         handler.removeCallbacks(stopper)
         handler.postDelayed(stopper, (sessionEnd - System.currentTimeMillis()).coerceAtLeast(0L) + SAFETY_MARGIN_MS)
         return START_NOT_STICKY
+    }
+
+    /**
+     * Android ferme l'application si un service lancé au premier plan s'arrête
+     * sans s'y être déclaré. On s'y déclare donc sans le micro, puis on s'arrête
+     * en laissant la notification du temps restant.
+     */
+    private fun stopWithoutMicrophone(title: String, text: String, phaseEnd: Long) {
+        try {
+            val notification = PumpingAlarms.progressNotification(this, title, text, phaseEnd)
+            when {
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE -> startForeground(
+                    PumpingAlarms.PROGRESS_NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE,
+                )
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q -> startForeground(
+                    PumpingAlarms.PROGRESS_NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_NONE,
+                )
+                else -> startForeground(PumpingAlarms.PROGRESS_NOTIFICATION_ID, notification)
+            }
+            stopForeground(STOP_FOREGROUND_DETACH)
+        } catch (_: Exception) {
+        }
+        stopSelf()
     }
 
     override fun onDestroy() {
@@ -67,6 +96,10 @@ class PumpingSessionService : Service() {
         var isRunning = false
             private set
 
+        /** Fin de la séance suivie par le service. */
+        @Volatile
+        private var endsAt = 0L
+
         /** À appeler depuis l'application à l'écran (exigence d'Android pour le micro). */
         fun start(context: Context, title: String, text: String, phaseEnd: Long, sessionEnd: Long) {
             if (!AmbientNoise.hasPermission(context)) return
@@ -76,13 +109,14 @@ class PumpingSessionService : Service() {
                 .putExtra(EXTRA_PHASE_END, phaseEnd)
                 .putExtra(EXTRA_SESSION_END, sessionEnd)
             try {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    context.startForegroundService(intent)
-                } else {
-                    context.startService(intent)
-                }
+                context.startForegroundService(intent)
             } catch (_: Exception) {
             }
+        }
+
+        /** Fin d'annonce : ne pas arrêter une nouvelle séance déjà relancée. */
+        fun stopIfEnded(context: Context) {
+            if (System.currentTimeMillis() >= endsAt) stop(context)
         }
 
         fun stop(context: Context) {

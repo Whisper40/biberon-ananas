@@ -2,8 +2,11 @@ import 'package:biberon_ananas/models/baby_event.dart';
 import 'package:biberon_ananas/screens/event_editor_page.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
+  setUp(() => SharedPreferences.setMockInitialValues({}));
+
   testWidgets('minuteur demande confirmation avant de valider une tétée', (
     tester,
   ) async {
@@ -43,7 +46,7 @@ void main() {
     expect(find.text('Terminer cette session ?'), findsOneWidget);
     await tester.tap(find.text('Continuer'));
     await tester.pumpAndSettle();
-    expect(find.text('Le minuteur est en cours.'), findsOneWidget);
+    expect(find.textContaining('le minuteur continue'), findsOneWidget);
 
     await tester.tap(find.text('Arrêter'));
     await tester.pumpAndSettle();
