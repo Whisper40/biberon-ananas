@@ -8,6 +8,7 @@ class _FakeGuide extends PumpingGuide {
   _FakeGuide({this.active, this.babyId, this.sideName});
 
   DateTime? active;
+  DateTime? stoppedAt;
   String? babyId;
   String? sideName;
   PumpingPlan? plan;
@@ -16,7 +17,12 @@ class _FakeGuide extends PumpingGuide {
   @override
   Future<PumpingSession?> activeSession() async => active == null
       ? null
-      : PumpingSession(startedAt: active!, babyId: babyId, sideName: sideName);
+      : PumpingSession(
+          startedAt: active!,
+          babyId: babyId,
+          sideName: sideName,
+          stoppedAt: stoppedAt,
+        );
 
   @override
   Future<void> start(
@@ -45,6 +51,12 @@ class _FakeGuide extends PumpingGuide {
   Future<void> forget() async {
     active = null;
     calls.add('forget');
+  }
+
+  @override
+  Future<void> stop(DateTime stoppedAt) async {
+    this.stoppedAt = stoppedAt;
+    calls.add('stop');
   }
 
   @override
@@ -122,29 +134,24 @@ void main() {
       expect(progress.pumpingElapsed, Duration.zero);
     });
 
-    test('tirage ensuite, avec mi-parcours facultatif', () {
+    test('tirage ensuite', () {
       final progress = PumpingProgress(
-        const PumpingPlan(
-          pumping: Duration(minutes: 20),
-          halfway: Duration(minutes: 10),
-        ),
+        const PumpingPlan(pumping: Duration(minutes: 20)),
         start,
         start.add(const Duration(minutes: 13)),
       );
       expect(progress.phase, PumpingPhase.pumping);
       expect(progress.pumpingElapsed, const Duration(minutes: 11));
-      expect(progress.halfwayPassed, isTrue);
       expect(progress.remainingInPhase, const Duration(minutes: 9));
     });
 
-    test('tirage de 10 min sans annonce intermédiaire entre 1 h et 6 h', () {
+    test('tirage de 10 min entre 1 h et 6 h', () {
       expect(
         PumpingPlan.forStart(DateTime(2026, 12, 12, 0, 59)).pumping,
         const Duration(minutes: 15),
       );
       final night = PumpingPlan.forStart(DateTime(2026, 12, 12, 1));
       expect(night.pumping, const Duration(minutes: 10));
-      expect(night.halfway, isNull);
       expect(
         PumpingPlan.forStart(DateTime(2026, 12, 12, 5, 59)).pumping,
         const Duration(minutes: 10),
@@ -249,11 +256,11 @@ void main() {
   testWidgets('le tirage guidé enchaîne les étapes et s’arrête seul', (
     tester,
   ) async {
+    _tallScreen(tester);
     final guide = _FakeGuide();
     const plan = PumpingPlan(
       preparation: Duration(seconds: 1),
       pumping: Duration(seconds: 2),
-      halfway: Duration(seconds: 1),
     );
     BabyEvent? saved;
     await _openEditor(tester, guide, plan, (event) => saved = event);

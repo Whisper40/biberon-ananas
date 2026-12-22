@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../models/baby_event.dart';
 import '../models/food.dart';
 import '../services/food_diversity.dart';
+import '../utils/labels.dart';
 import 'food_picker_page.dart';
 
 enum DiversityFilter {
@@ -24,6 +25,8 @@ class DiversityPage extends StatefulWidget {
     required this.events,
     required this.onAddMeal,
     required this.onCreateFood,
+    this.onEditFood,
+    this.onDeleteFood,
     super.key,
   });
 
@@ -31,6 +34,10 @@ class DiversityPage extends StatefulWidget {
   final List<BabyEvent> events;
   final ValueChanged<List<String>> onAddMeal;
   final VoidCallback onCreateFood;
+
+  /// Correction et suppression d'un aliment créé par l'utilisateur.
+  final ValueChanged<Food>? onEditFood;
+  final ValueChanged<Food>? onDeleteFood;
 
   @override
   State<DiversityPage> createState() => _DiversityPageState();
@@ -134,6 +141,17 @@ class _DiversityPageState extends State<DiversityPage> {
     );
   }
 
+  VoidCallback? _sheetAction(
+    BuildContext sheetContext,
+    Food food,
+    ValueChanged<Food>? action,
+  ) => action == null || !food.isCustom
+      ? null
+      : () {
+          Navigator.pop(sheetContext);
+          action(food);
+        };
+
   void _openFood(FoodTasting tasting) => showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
@@ -144,6 +162,8 @@ class _DiversityPageState extends State<DiversityPage> {
         Navigator.pop(sheetContext);
         widget.onAddMeal([tasting.food.id]);
       },
+      onEdit: _sheetAction(sheetContext, tasting.food, widget.onEditFood),
+      onDelete: _sheetAction(sheetContext, tasting.food, widget.onDeleteFood),
     ),
   );
 }
@@ -328,10 +348,17 @@ class _AllergenBadge extends StatelessWidget {
 }
 
 class _FoodSheet extends StatelessWidget {
-  const _FoodSheet({required this.tasting, required this.onAddMeal});
+  const _FoodSheet({
+    required this.tasting,
+    required this.onAddMeal,
+    this.onEdit,
+    this.onDelete,
+  });
 
   final FoodTasting tasting;
   final VoidCallback onAddMeal;
+  final VoidCallback? onEdit;
+  final VoidCallback? onDelete;
 
   @override
   Widget build(BuildContext context) {
@@ -403,6 +430,27 @@ class _FoodSheet extends StatelessWidget {
             icon: const Icon(Icons.add_rounded),
             label: const Text('Ajouter un repas avec cet aliment'),
           ),
+          if (onEdit != null || onDelete != null) ...[
+            const SizedBox(height: 8),
+            Wrap(
+              alignment: WrapAlignment.center,
+              spacing: 8,
+              children: [
+                if (onEdit != null)
+                  TextButton.icon(
+                    onPressed: onEdit,
+                    icon: const Icon(Icons.edit_outlined),
+                    label: const Text('Modifier l’aliment'),
+                  ),
+                if (onDelete != null)
+                  TextButton.icon(
+                    onPressed: onDelete,
+                    icon: const Icon(Icons.delete_outline_rounded),
+                    label: const Text('Supprimer l’aliment'),
+                  ),
+              ],
+            ),
+          ],
           if (tasting.tasted) ...[
             const SizedBox(height: 20),
             Text(
@@ -416,7 +464,7 @@ class _FoodSheet extends StatelessWidget {
                 contentPadding: EdgeInsets.zero,
                 leading: Icon(_likingIcon(_likingIn(meal))),
                 title: Text(
-                  '${_dateLabel(meal.startedAt)} · ${_likingIn(meal).label}',
+                  '${dateLabel(meal.startedAt)} · ${_likingIn(meal).label}',
                 ),
                 subtitle: Text(
                   [
@@ -456,9 +504,6 @@ IconData _likingIcon(FoodLiking liking) => switch (liking) {
 String tastingSummary(FoodTasting tasting) {
   if (!tasting.tasted) return 'Jamais goûté';
   final times = tasting.count == 1 ? '1 fois' : '${tasting.count} fois';
-  return 'Goûté $times · dernière fois le ${_dateLabel(tasting.lastTastedAt!)}'
+  return 'Goûté $times · dernière fois le ${dateLabel(tasting.lastTastedAt!)}'
       ' · ${tasting.lastLiking!.label}';
 }
-
-String _dateLabel(DateTime date) =>
-    '${date.day.toString().padLeft(2, '0')}/${date.month.toString().padLeft(2, '0')}/${date.year}';

@@ -9,9 +9,12 @@ import '../models/baby.dart';
 import '../models/baby_event.dart';
 import '../models/food.dart';
 import '../services/baby_repository.dart';
+import '../services/feeding_timer.dart';
 import '../services/pumping_guide.dart';
 import '../services/update_checker.dart';
 import '../theme.dart';
+import '../utils/labels.dart';
+import '../widgets/event_style.dart';
 import '../widgets/pineapple_mark.dart';
 import 'baby_form_page.dart';
 import 'diversity_page.dart';
@@ -25,10 +28,12 @@ class HomePage extends StatefulWidget {
     required this.updateChannel,
     required this.onUpdateChannelChanged,
     this.pumpingGuide = const PumpingGuide(),
+    this.feedingTimer = const FeedingTimer(),
     super.key,
   });
 
   final PumpingGuide pumpingGuide;
+  final FeedingTimer feedingTimer;
 
   final BabyRepository repository;
   final UpdateChannel updateChannel;
@@ -40,21 +45,38 @@ class HomePage extends StatefulWidget {
 
 class _HomePageState extends State<HomePage> {
   int _tab = 0;
-  BabyEventType? _journalFilter;
   int _journalRevision = 0;
   bool _isBackupBusy = false;
   PumpingSession? _pumpingSession;
+  FeedingSession? _feedingSession;
 
   @override
   void initState() {
     super.initState();
-    _refreshPumpingSession();
+    _refreshSessions();
   }
 
-  Future<void> _refreshPumpingSession() async {
-    final session = await widget.pumpingGuide.activeSession();
-    if (mounted) setState(() => _pumpingSession = session);
+  Future<void> _refreshSessions() async {
+    var pumping = await widget.pumpingGuide.activeSession();
+    var feeding = await widget.feedingTimer.activeSession();
+    // Séance d'un enfant supprimé ou absent de la sauvegarde restaurée.
+    if (pumping?.babyId != null && _baby(pumping!.babyId!) == null) {
+      await widget.pumpingGuide.cancel();
+      pumping = null;
+    }
+    if (feeding != null && _baby(feeding.babyId) == null) {
+      await widget.feedingTimer.forget();
+      feeding = null;
+    }
+    if (!mounted) return;
+    setState(() {
+      _pumpingSession = pumping;
+      _feedingSession = feeding;
+    });
   }
+
+  Baby? _baby(String id) =>
+      widget.repository.babies.where((baby) => baby.id == id).firstOrNull;
 
   Baby? get _activeBaby => widget.repository.activeBaby;
 
@@ -74,7 +96,52 @@ class _HomePageState extends State<HomePage> {
         ),
       ),
     );
+    if (mounted) setState(() => _journalRevision++);
+  }
+
+  Future<void> _editBaby(Baby baby) async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => BabyFormPage(
+          baby: baby,
+          onSaved: (updated) async {
+            await widget.repository.updateBaby(updated);
+            if (mounted) Navigator.of(context).pop();
+          },
+          onDelete: () => _deleteBaby(baby),
+        ),
+      ),
+    );
     if (mounted) setState(() {});
+  }
+
+  Future<void> _deleteBaby(Baby baby) async {
+    final count = widget.repository.eventsForBaby(baby.id).length;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        icon: const Icon(Icons.warning_amber_rounded),
+        title: Text('Supprimer ${baby.name} ?'),
+        content: Text(
+          'Son profil et ses $count événement(s) seront effacés. Cette action est irréversible : exportez vos données avant si vous voulez les garder.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Annuler'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Supprimer'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    await widget.repository.deleteBaby(baby.id);
+    if (!mounted) return;
+    Navigator.of(context).pop();
+    await _refreshSessions();
   }
 
   Future<Food?> _createFood(BuildContext context) async {
@@ -89,6 +156,92 @@ class _HomePageState extends State<HomePage> {
     return food;
   }
 
+  Future<void> _editFood(Food food) async {
+    final input = await showCustomFoodDialog(context, food: food);
+    if (input == null) return;
+    await widget.repository.updateCustomFood(
+      Food(
+        id: food.id,
+        name: input.name,
+        category: input.category,
+        allergens: input.allergens,
+      ),
+    );
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _deleteFood(Food food) async {
+    final meals = widget.repository.events
+        .where((event) => event.foods.any((item) => item.foodId == food.id))
+        .length;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text('Supprimer « ${food.name} » ?'),
+        content: Text(
+          meals == 0
+              ? 'Cet aliment n’a jamais été goûté.'
+              : 'Il figure dans $meals repas, où il s’affichera « Aliment supprimé ».',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Annuler'),
+          ),
+          FilledButton.tonal(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Supprimer'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    await widget.repository.deleteCustomFood(food.id);
+    if (mounted) setState(() {});
+  }
+
+  /// Rouvre la séance mémorisée, au besoin en revenant à l'enfant concerné.
+  Future<void> _openSession(BabyEventType type, String? babyId) async {
+    if (babyId != null && babyId != _activeBaby?.id) {
+      await widget.repository.setActiveBaby(babyId);
+      if (!mounted) return;
+      setState(() => _journalRevision++);
+    }
+    await _openEvent(type);
+  }
+
+  /// Une seule séance à la fois : en lancer une autre effacerait la première.
+  Future<bool> _blockedByOtherBaby(BabyEventType type, Baby baby) async {
+    final sessionBabyId = switch (type) {
+      BabyEventType.pumping => _pumpingSession?.babyId,
+      BabyEventType.breastfeeding => _feedingSession?.babyId,
+      _ => null,
+    };
+    if (sessionBabyId == null || sessionBabyId == baby.id) return false;
+    final name = _baby(sessionBabyId)?.name ?? 'un autre enfant';
+    final open = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text('Séance en cours pour $name'),
+        content: const Text(
+          'Validez-la ou abandonnez-la avant d’en lancer une autre.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Fermer'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Ouvrir la séance'),
+          ),
+        ],
+      ),
+    );
+    if (open == true && mounted) await _openSession(type, sessionBabyId);
+    return true;
+  }
+
   Future<void> _openEvent(
     BabyEventType type, {
     BabyEvent? event,
@@ -96,6 +249,8 @@ class _HomePageState extends State<HomePage> {
   }) async {
     final baby = _activeBaby;
     if (baby == null) return;
+    if (event == null && await _blockedByOtherBaby(type, baby)) return;
+    if (!mounted) return;
     final fromDiversity = _tab == 2;
     final result = await Navigator.of(context).push<BabyEvent>(
       MaterialPageRoute(
@@ -104,23 +259,21 @@ class _HomePageState extends State<HomePage> {
           type: type,
           event: event,
           pumpingGuide: widget.pumpingGuide,
+          feedingTimer: widget.feedingTimer,
           foods: widget.repository.foods,
           onCreateFood: _createFood,
           initialFoodIds: foodIds,
         ),
       ),
     );
-    await _refreshPumpingSession();
+    await _refreshSessions();
     if (result == null || !mounted) return;
     await widget.repository.saveEvent(result);
     if (!mounted) return;
     setState(() {
       if (fromDiversity) return;
       _tab = 1;
-      if (event == null) {
-        _journalFilter = null;
-        _journalRevision++;
-      }
+      if (event == null) _journalRevision++;
     });
   }
 
@@ -153,7 +306,6 @@ class _HomePageState extends State<HomePage> {
     setState(() => _isBackupBusy = true);
     try {
       final now = DateTime.now();
-      String two(int value) => value.toString().padLeft(2, '0');
       final timestamp =
           '${now.year}${two(now.month)}${two(now.day)}_${two(now.hour)}${two(now.minute)}${two(now.second)}';
       final saved = await FilePicker.saveFile(
@@ -215,9 +367,10 @@ class _HomePageState extends State<HomePage> {
       if (!mounted) return;
       setState(() {
         _tab = 0;
-        _journalFilter = null;
         _journalRevision++;
       });
+      await _refreshSessions();
+      if (!mounted) return;
       _showBackupMessage(
         '${backup.babies.length} profil(s) et ${backup.events.length} événement(s) restauré(s).',
       );
@@ -243,6 +396,8 @@ class _HomePageState extends State<HomePage> {
       if (mounted) setState(() => _journalRevision++);
     } else if (value == 'add-baby') {
       await _addBaby();
+    } else if (value == 'edit-baby') {
+      await _editBaby(_activeBaby!);
     } else if (value == 'export-backup') {
       await _exportBackup();
     } else if (value == 'restore-backup') {
@@ -255,6 +410,12 @@ class _HomePageState extends State<HomePage> {
       if (mounted) setState(() {});
     }
   }
+
+  /// Prénom affiché dans un bandeau, seulement s'il y a plusieurs enfants.
+  String? _bannerName(String? babyId) =>
+      babyId == null || widget.repository.babies.length < 2
+      ? null
+      : _baby(babyId)?.name;
 
   @override
   Widget build(BuildContext context) {
@@ -301,6 +462,14 @@ class _HomePageState extends State<HomePage> {
                   ),
                 ),
               const PopupMenuDivider(),
+              PopupMenuItem<String>(
+                value: 'edit-baby',
+                child: ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.edit_outlined),
+                  title: Text('Modifier ${baby.name}'),
+                ),
+              ),
               const PopupMenuItem<String>(
                 value: 'add-baby',
                 child: ListTile(
@@ -347,12 +516,18 @@ class _HomePageState extends State<HomePage> {
       ),
       body: Column(
         children: [
-          if (_pumpingSession != null &&
-              (_pumpingSession!.babyId == null ||
-                  _pumpingSession!.babyId == baby.id))
+          if (_pumpingSession case final session?)
             ActivePumpingBanner(
-              session: _pumpingSession!,
-              onTap: () => _openEvent(BabyEventType.pumping),
+              session: session,
+              babyName: _bannerName(session.babyId),
+              onTap: () => _openSession(BabyEventType.pumping, session.babyId),
+            ),
+          if (_feedingSession case final session?)
+            ActiveFeedingBanner(
+              session: session,
+              babyName: _bannerName(session.babyId),
+              onTap: () =>
+                  _openSession(BabyEventType.breastfeeding, session.babyId),
             ),
           Expanded(
             child: IndexedStack(
@@ -367,11 +542,8 @@ class _HomePageState extends State<HomePage> {
                   foodName: (id) => widget.repository.foodById(id).name,
                 ),
                 JournalPage(
-                  key: ValueKey(
-                    '${baby.id}-${_journalFilter?.name}-$_journalRevision',
-                  ),
+                  key: ValueKey('${baby.id}-$_journalRevision'),
                   events: events,
-                  initialFilter: _journalFilter,
                   onEdit: (event) => _openEvent(event.type, event: event),
                   onDelete: _deleteEvent,
                   foodName: (id) => widget.repository.foodById(id).name,
@@ -383,6 +555,8 @@ class _HomePageState extends State<HomePage> {
                   onAddMeal: (foodIds) =>
                       _openEvent(BabyEventType.meal, foodIds: foodIds),
                   onCreateFood: () => _createFood(context),
+                  onEditFood: _editFood,
+                  onDeleteFood: _deleteFood,
                 ),
               ],
             ),
@@ -457,7 +631,9 @@ class _TodayPageState extends State<TodayPage> {
     super.dispose();
   }
 
+  /// Tout ce que bébé a mangé ou bu : tétées, biberons et repas.
   static bool _isFeed(BabyEvent event) =>
+      event.type == BabyEventType.meal ||
       event.type == BabyEventType.breastfeeding ||
       event.type == BabyEventType.bottle;
 
@@ -508,8 +684,9 @@ class _TodayPageState extends State<TodayPage> {
           ],
         ),
         const SizedBox(height: 20),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             Text('Ajouter', style: Theme.of(context).textTheme.titleLarge),
             TextButton(
@@ -523,11 +700,12 @@ class _TodayPageState extends State<TodayPage> {
           itemCount: BabyEventType.values.length,
           shrinkWrap: true,
           physics: const NeverScrollableScrollPhysics(),
-          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
             crossAxisCount: 4,
             crossAxisSpacing: 10,
             mainAxisSpacing: 10,
-            mainAxisExtent: 96,
+            // La hauteur suit la taille du texte choisie sur le téléphone.
+            mainAxisExtent: 78 + MediaQuery.textScalerOf(context).scale(18),
           ),
           itemBuilder: (context, index) {
             final type = BabyEventType.values[index];
@@ -587,10 +765,33 @@ class _TodayPageState extends State<TodayPage> {
 }
 
 /// En-tête de l'écran Aujourd'hui : ananas, date et salutation.
-class TodayHeader extends StatelessWidget {
+class TodayHeader extends StatefulWidget {
   const TodayHeader({required this.baby, super.key});
 
   final Baby baby;
+
+  @override
+  State<TodayHeader> createState() => _TodayHeaderState();
+}
+
+class _TodayHeaderState extends State<TodayHeader> {
+  Timer? _ticker;
+
+  @override
+  void initState() {
+    super.initState();
+    // La date change à minuit même si l'application reste ouverte.
+    _ticker = Timer.periodic(
+      const Duration(seconds: 30),
+      (_) => mounted ? setState(() {}) : null,
+    );
+  }
+
+  @override
+  void dispose() {
+    _ticker?.cancel();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -605,7 +806,7 @@ class TodayHeader extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             children: [
               Text(
-                '${_weekdays[now.weekday - 1]} ${now.day} ${_months[now.month - 1]} · ${_ageLabel(baby.birthDate, now)}',
+                '${_weekdays[now.weekday - 1]} ${now.day} ${_months[now.month - 1]} · ${_ageLabel(widget.baby.birthDate, now)}',
                 style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                   color: AnanasColors.inkMuted,
                   fontWeight: FontWeight.w600,
@@ -614,7 +815,7 @@ class TodayHeader extends StatelessWidget {
                 overflow: TextOverflow.ellipsis,
               ),
               Text(
-                'Bonjour, ${baby.name}',
+                'Bonjour, ${widget.baby.name}',
                 style: Theme.of(context).textTheme.headlineSmall,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
@@ -637,6 +838,8 @@ class _LastFeedCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final feed = lastFeed;
+    final justNow =
+        feed != null && now.difference(feed.startedAt).inMinutes < 1;
     return Card(
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
       child: Padding(
@@ -645,7 +848,9 @@ class _LastFeedCard extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              feed == null ? 'Dernier repas' : 'Dernier repas il y a',
+              feed == null || justNow
+                  ? 'Dernier repas'
+                  : 'Dernier repas il y a',
               style: theme.textTheme.titleSmall?.copyWith(
                 color: AnanasColors.inkMuted,
                 fontWeight: FontWeight.w700,
@@ -675,7 +880,7 @@ class _LastFeedCard extends StatelessWidget {
                       vertical: 4,
                     ),
                     decoration: BoxDecoration(
-                      color: _eventStyle(feed.type).tint,
+                      color: eventStyle(feed.type).tint,
                       borderRadius: BorderRadius.circular(999),
                     ),
                     child: Text(
@@ -737,7 +942,7 @@ class _EventActionCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final style = _eventStyle(type);
+    final style = eventStyle(type);
     return Card(
       clipBehavior: Clip.antiAlias,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
@@ -758,13 +963,15 @@ class _EventActionCard extends StatelessWidget {
                 child: Icon(style.icon, color: AnanasColors.ink, size: 22),
               ),
               const SizedBox(height: 6),
-              Text(
-                type == BabyEventType.pumping ? 'Tirage' : type.label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w700,
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  type == BabyEventType.pumping ? 'Tirage' : type.label,
+                  maxLines: 1,
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
               ),
             ],
@@ -774,37 +981,6 @@ class _EventActionCard extends StatelessWidget {
     );
   }
 }
-
-({IconData icon, Color tint}) _eventStyle(BabyEventType type) => switch (type) {
-  BabyEventType.breastfeeding => (
-    icon: Icons.child_care_rounded,
-    tint: const Color(0xFFFCE3E2),
-  ),
-  BabyEventType.bottle => (
-    icon: Icons.local_drink_rounded,
-    tint: const Color(0xFFE2F0FF),
-  ),
-  BabyEventType.pumping => (
-    icon: Icons.water_drop_rounded,
-    tint: const Color(0xFFE8E2FF),
-  ),
-  BabyEventType.diaper => (
-    icon: Icons.baby_changing_station_rounded,
-    tint: const Color(0xFFFFF4C7),
-  ),
-  BabyEventType.meal => (
-    icon: Icons.restaurant_rounded,
-    tint: const Color(0xFFE6F4D7),
-  ),
-  BabyEventType.weight => (
-    icon: Icons.monitor_weight_rounded,
-    tint: const Color(0xFFFFEBCD),
-  ),
-  BabyEventType.height => (
-    icon: Icons.height_rounded,
-    tint: const Color(0xFFE1F2E8),
-  ),
-};
 
 const _weekdays = [
   'Lundi',
@@ -833,23 +1009,19 @@ const _months = [
 bool _sameDay(DateTime a, DateTime b) =>
     a.year == b.year && a.month == b.month && a.day == b.day;
 
-String _two(int value) => value.toString().padLeft(2, '0');
-
-String _timeLabel(DateTime date) => '${_two(date.hour)}:${_two(date.minute)}';
-
 String _whenLabel(DateTime date, DateTime now) {
-  if (_sameDay(date, now)) return 'à ${_timeLabel(date)}';
+  if (_sameDay(date, now)) return 'à ${timeLabel(date)}';
   if (_sameDay(date, now.subtract(const Duration(days: 1)))) {
-    return 'hier à ${_timeLabel(date)}';
+    return 'hier à ${timeLabel(date)}';
   }
-  return 'le ${_two(date.day)}/${_two(date.month)} à ${_timeLabel(date)}';
+  return 'le ${two(date.day)}/${two(date.month)} à ${timeLabel(date)}';
 }
 
 String _elapsedLabel(Duration elapsed) {
-  if (elapsed.isNegative || elapsed.inMinutes < 1) return 'à l’instant';
+  if (elapsed.isNegative || elapsed.inMinutes < 1) return 'À l’instant';
   if (elapsed.inHours < 1) return '${elapsed.inMinutes} min';
   if (elapsed.inDays < 1) {
-    return '${elapsed.inHours} h ${_two(elapsed.inMinutes % 60)}';
+    return '${elapsed.inHours} h ${two(elapsed.inMinutes % 60)}';
   }
   return '${elapsed.inDays} j ${elapsed.inHours % 24} h';
 }
@@ -872,21 +1044,84 @@ String _ageLabel(DateTime birth, DateTime now) {
 }
 
 /// Rappel du tirage guidé en cours, visible partout dans l'application.
-class ActivePumpingBanner extends StatefulWidget {
+class ActivePumpingBanner extends StatelessWidget {
   const ActivePumpingBanner({
     required this.session,
     required this.onTap,
+    this.babyName,
     super.key,
   });
 
   final PumpingSession session;
+  final String? babyName;
   final VoidCallback onTap;
 
   @override
-  State<ActivePumpingBanner> createState() => _ActivePumpingBannerState();
+  Widget build(BuildContext context) => _SessionBanner(
+    babyName: babyName,
+    onTap: onTap,
+    state: (now) {
+      final progress = PumpingProgress(session.plan, session.startedAt, now);
+      if (session.stoppedAt != null || progress.phase == PumpingPhase.done) {
+        return (title: 'Tirage terminé', clock: null, fraction: null);
+      }
+      return (
+        title: progress.phase == PumpingPhase.preparation
+            ? 'Préparation au tirage'
+            : 'Tirage en cours',
+        clock: countdownLabel(progress.remainingInPhase),
+        fraction: progress.phaseFraction.clamp(0, 1).toDouble(),
+      );
+    },
+  );
 }
 
-class _ActivePumpingBannerState extends State<ActivePumpingBanner> {
+/// Rappel de l'allaitement minuté.
+class ActiveFeedingBanner extends StatelessWidget {
+  const ActiveFeedingBanner({
+    required this.session,
+    required this.onTap,
+    this.babyName,
+    super.key,
+  });
+
+  final FeedingSession session;
+  final String? babyName;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => _SessionBanner(
+    babyName: babyName,
+    onTap: onTap,
+    state: (now) => session.running
+        ? (
+            title: 'Allaitement en cours',
+            clock: clockLabel(session.secondsAt(now)),
+            fraction: null,
+          )
+        : (title: 'Allaitement terminé', clock: null, fraction: null),
+  );
+}
+
+/// Sans [clock], la séance est terminée et attend d'être validée.
+typedef _BannerState = ({String title, String? clock, double? fraction});
+
+class _SessionBanner extends StatefulWidget {
+  const _SessionBanner({
+    required this.state,
+    required this.onTap,
+    this.babyName,
+  });
+
+  final _BannerState Function(DateTime now) state;
+  final String? babyName;
+  final VoidCallback onTap;
+
+  @override
+  State<_SessionBanner> createState() => _SessionBannerState();
+}
+
+class _SessionBannerState extends State<_SessionBanner> {
   Timer? _ticker;
 
   @override
@@ -907,23 +1142,9 @@ class _ActivePumpingBannerState extends State<ActivePumpingBanner> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final progress = PumpingProgress(
-      widget.session.plan,
-      widget.session.startedAt,
-      DateTime.now(),
-    );
-    final remaining = progress.remainingInPhase;
-    String clock(Duration value) {
-      final seconds = (value.inMilliseconds / 1000).ceil();
-      return '${(seconds ~/ 60).toString().padLeft(2, '0')}:${(seconds % 60).toString().padLeft(2, '0')}';
-    }
-
-    final done = progress.phase == PumpingPhase.done;
-    final title = switch (progress.phase) {
-      PumpingPhase.preparation => 'Préparation au tirage',
-      PumpingPhase.pumping => 'Tirage en cours',
-      PumpingPhase.done => 'Tirage terminé',
-    };
+    final state = widget.state(DateTime.now());
+    final name = widget.babyName;
+    final done = state.clock == null;
     return Padding(
       padding: const EdgeInsets.fromLTRB(20, 4, 20, 8),
       child: Material(
@@ -946,26 +1167,24 @@ class _ActivePumpingBannerState extends State<ActivePumpingBanner> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        title,
+                        name == null ? state.title : '${state.title} · $name',
                         style: theme.textTheme.titleSmall?.copyWith(
                           fontWeight: FontWeight.w800,
                         ),
                       ),
-                      const SizedBox(height: 6),
-                      if (done)
-                        const Text('Touchez pour valider la séance')
-                      else
+                      if (done) const Text('Touchez pour valider la séance'),
+                      if (state.fraction != null) ...[
+                        const SizedBox(height: 6),
                         ClipRRect(
                           borderRadius: BorderRadius.circular(3),
                           child: LinearProgressIndicator(
-                            value: progress.phaseFraction
-                                .clamp(0, 1)
-                                .toDouble(),
+                            value: state.fraction,
                             minHeight: 6,
                             color: AnanasColors.leaf,
                             backgroundColor: AnanasColors.leafTrack,
                           ),
                         ),
+                      ],
                     ],
                   ),
                 ),
@@ -976,10 +1195,17 @@ class _ActivePumpingBannerState extends State<ActivePumpingBanner> {
                     color: AnanasColors.leafDark,
                   )
                 else
-                  Text(
-                    clock(remaining),
-                    style: theme.textTheme.titleLarge?.copyWith(
-                      color: AnanasColors.leafDark,
+                  // Un texte agrandi ne doit pas écraser le titre.
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 110),
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        state.clock!,
+                        style: theme.textTheme.titleLarge?.copyWith(
+                          color: AnanasColors.leafDark,
+                        ),
+                      ),
                     ),
                   ),
               ],

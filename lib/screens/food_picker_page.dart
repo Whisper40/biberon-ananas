@@ -187,24 +187,29 @@ typedef CustomFoodInput = ({
   Set<Allergen> allergens,
 });
 
-/// Formulaire de création d'un aliment absent du catalogue.
-Future<CustomFoodInput?> showCustomFoodDialog(BuildContext context) =>
-    showDialog<CustomFoodInput>(
-      context: context,
-      builder: (_) => const _CustomFoodDialog(),
-    );
+/// Formulaire d'un aliment absent du catalogue : création, ou modification de
+/// [food].
+Future<CustomFoodInput?> showCustomFoodDialog(
+  BuildContext context, {
+  Food? food,
+}) => showDialog<CustomFoodInput>(
+  context: context,
+  builder: (_) => _CustomFoodDialog(food: food),
+);
 
 class _CustomFoodDialog extends StatefulWidget {
-  const _CustomFoodDialog();
+  const _CustomFoodDialog({this.food});
+
+  final Food? food;
 
   @override
   State<_CustomFoodDialog> createState() => _CustomFoodDialogState();
 }
 
 class _CustomFoodDialogState extends State<_CustomFoodDialog> {
-  final _controller = TextEditingController();
-  var _category = FoodCategory.vegetables;
-  final _allergens = <Allergen>{};
+  late final _controller = TextEditingController(text: widget.food?.name);
+  late var _category = widget.food?.category ?? FoodCategory.vegetables;
+  late final _allergens = <Allergen>{...?widget.food?.allergens};
 
   @override
   void dispose() {
@@ -214,7 +219,7 @@ class _CustomFoodDialogState extends State<_CustomFoodDialog> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
-    title: const Text('Nouvel aliment'),
+    title: Text(widget.food == null ? 'Nouvel aliment' : 'Modifier l’aliment'),
     content: SingleChildScrollView(
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -275,7 +280,7 @@ class _CustomFoodDialogState extends State<_CustomFoodDialog> {
             allergens: {..._allergens},
           ));
         },
-        child: const Text('Ajouter'),
+        child: Text(widget.food == null ? 'Ajouter' : 'Enregistrer'),
       ),
     ],
   );

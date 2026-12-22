@@ -6,9 +6,11 @@ import 'package:flutter/services.dart';
 import '../data/food_catalog.dart';
 import '../models/baby_event.dart';
 import '../models/food.dart';
+import '../services/feeding_timer.dart';
 import '../services/pumping_guide.dart';
-import '../widgets/ambient_noise_line.dart';
 import '../theme.dart';
+import '../utils/labels.dart';
+import '../widgets/ambient_noise_line.dart';
 import 'food_picker_page.dart';
 
 class EventEditorPage extends StatefulWidget {
@@ -17,6 +19,7 @@ class EventEditorPage extends StatefulWidget {
     required this.type,
     this.event,
     this.pumpingGuide = const PumpingGuide(),
+    this.feedingTimer = const FeedingTimer(),
     this.pumpingPlanFor = PumpingPlan.forStart,
     this.foods = ciqualFoods,
     this.onCreateFood,
@@ -33,6 +36,7 @@ class EventEditorPage extends StatefulWidget {
   final BabyEventType type;
   final BabyEvent? event;
   final PumpingGuide pumpingGuide;
+  final FeedingTimer feedingTimer;
 
   /// Déroulé du tirage selon l'heure de lancement (plus court la nuit).
   final PumpingPlan Function(DateTime startedAt) pumpingPlanFor;
@@ -56,10 +60,16 @@ class _EventEditorPageState extends State<EventEditorPage> {
   late bool _hadReaction;
   late final TextEditingController _reactionController;
   int _durationBase = 0;
-  Stopwatch? _stopwatch;
+
+  /// Heure du dernier démarrage du minuteur d'allaitement. On compte à partir
+  /// de l'heure, qui avance même quand le téléphone est en veille.
+  DateTime? _runningSince;
   Timer? _ticker;
   bool _running = false;
+  bool _saving = false;
+  bool _startedAtChosen = false;
   DateTime? _guidedStart;
+  DateTime? _guidedStoppedAt;
 
   /// Déroulé de la séance guidée en cours (durée éventuellement ajustée).
   PumpingPlan? _guidedPlan;
@@ -67,17 +77,22 @@ class _EventEditorPageState extends State<EventEditorPage> {
   /// Durée de tirage choisie avant de démarrer (null : durée par défaut).
   Duration? _chosenPumping;
 
-  /// La séance guidée mémorisée appartient à cet écran : à oublier une fois
-  /// l'événement validé.
+  /// La séance mémorisée (tirage ou allaitement) appartient à cet écran : à
+  /// oublier une fois l'événement validé ou la séance abandonnée.
   bool _sessionOwned = false;
 
   bool get _isGuided => widget.type == BabyEventType.pumping;
+  bool get _isNew => widget.event == null;
+
+  /// Un tirage déjà enregistré se corrige à la main : on ne relance pas de
+  /// séance guidée par-dessus.
+  bool get _hasTimer => _isNew || !_isGuided;
   PumpingProgress? get _progress => _guidedStart == null
       ? null
       : PumpingProgress(
           _guidedPlan ?? widget.pumpingPlanFor(_guidedStart!),
           _guidedStart!,
-          DateTime.now(),
+          _guidedStoppedAt ?? DateTime.now(),
         );
 
   /// Durée de tirage affichée avant de démarrer.
@@ -96,7 +111,9 @@ class _EventEditorPageState extends State<EventEditorPage> {
     final progress = _progress;
     if (progress == null) return false;
     final next = progress.plan.pumping + Duration(minutes: minutes);
-    if (next > PumpingPlan.maxPumping) return false;
+    if (next < PumpingPlan.minPumping || next > PumpingPlan.maxPumping) {
+      return false;
+    }
     // Garder au moins une minute avant la fin.
     return progress.plan.preparation + next - progress.elapsed >=
         const Duration(minutes: 1);
@@ -143,13 +160,15 @@ class _EventEditorPageState extends State<EventEditorPage> {
           ? existing!.measurement!.toStringAsFixed(2)
           : existing!.measurement!.toStringAsFixed(0),
     );
-    if (_isGuided && existing == null) _restoreGuidedSession();
+    if (_isGuided && _isNew) _restoreGuidedSession();
+    if (widget.type == BabyEventType.breastfeeding && _isNew) {
+      _restoreFeeding();
+    }
   }
 
   @override
   void dispose() {
     _ticker?.cancel();
-    _stopwatch?.stop();
     if (_guidedStart != null) widget.pumpingGuide.keepScreenOn(false);
     _measurementController.dispose();
     _reactionController.dispose();
@@ -186,7 +205,54 @@ class _EventEditorPageState extends State<EventEditorPage> {
       );
       return;
     }
-    setState(() => _startedAt = selected);
+    setState(() {
+      _startedAt = selected;
+      _startedAtChosen = true;
+    });
+    _rememberFeeding();
+  }
+
+  Future<void> _restoreFeeding() async {
+    final session = await widget.feedingTimer.activeSession();
+    if (session == null || !mounted || _running) return;
+    if (session.babyId != widget.babyId) return;
+    setState(() {
+      _sessionOwned = true;
+      _startedAt = session.startedAt;
+      _startedAtChosen = true;
+      _side =
+          BreastSide.values
+              .where((value) => value.name == session.sideName)
+              .firstOrNull ??
+          _side;
+      _durationBase = session.baseSeconds;
+      _runningSince = session.runningSince;
+      _running = session.running;
+      _durationSeconds = session.secondsAt(DateTime.now());
+    });
+    if (_running) _startFeedingTicker();
+  }
+
+  /// Mémorise l'allaitement minuté, pour le retrouver après avoir quitté
+  /// l'écran ou l'application.
+  void _rememberFeeding() {
+    if (!_sessionOwned || widget.type != BabyEventType.breastfeeding) return;
+    widget.feedingTimer.save(
+      FeedingSession(
+        babyId: widget.babyId,
+        sideName: _side.name,
+        startedAt: _startedAt,
+        baseSeconds: _running ? _durationBase : _durationSeconds,
+        runningSince: _running ? _runningSince : null,
+      ),
+    );
+  }
+
+  void _startFeedingTicker() {
+    _ticker?.cancel();
+    _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted) setState(() => _durationSeconds = _currentDuration);
+    });
   }
 
   Future<void> _restoreGuidedSession() async {
@@ -200,7 +266,8 @@ class _EventEditorPageState extends State<EventEditorPage> {
         .where((value) => value.name == session.sideName)
         .firstOrNull;
     if (side != null) _side = side;
-    if (_progress!.phase == PumpingPhase.done) {
+    _guidedStoppedAt = session.stoppedAt;
+    if (session.stoppedAt != null || _progress!.phase == PumpingPhase.done) {
       _completeGuided();
       return;
     }
@@ -216,6 +283,7 @@ class _EventEditorPageState extends State<EventEditorPage> {
         ? base
         : base.withPumping(_chosenPumping!);
     _guidedStart = startedAt;
+    _guidedStoppedAt = null;
     _guidedPlan = plan;
     _sessionOwned = true;
     widget.pumpingGuide.start(
@@ -267,18 +335,22 @@ class _EventEditorPageState extends State<EventEditorPage> {
 
   void _stopGuided() {
     final progress = _progress;
+    if (progress == null) return;
     _ticker?.cancel();
-    widget.pumpingGuide.cancel();
+    final pumped = progress.phase != PumpingPhase.preparation;
+    if (pumped) {
+      widget.pumpingGuide.stop(DateTime.now());
+    } else {
+      // Rien n'a encore été tiré : il n'y a rien à valider.
+      widget.pumpingGuide.cancel();
+      _sessionOwned = false;
+    }
     widget.pumpingGuide.keepScreenOn(false);
     setState(() {
       _running = false;
       _guidedStart = null;
-      if (progress != null) {
-        _durationSeconds = progress.pumpingElapsed.inSeconds;
-        if (progress.phase != PumpingPhase.preparation) {
-          _startedAt = progress.pumpingStartedAt;
-        }
-      }
+      _durationSeconds = progress.pumpingElapsed.inSeconds;
+      if (pumped) _startedAt = progress.pumpingStartedAt;
     });
   }
 
@@ -287,17 +359,79 @@ class _EventEditorPageState extends State<EventEditorPage> {
       _startGuided();
       return;
     }
-    _durationBase = _durationSeconds;
-    _stopwatch = Stopwatch()..start();
-    _ticker?.cancel();
-    _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (!mounted) return;
-      setState(
-        () => _durationSeconds =
-            _durationBase + (_stopwatch?.elapsed.inSeconds ?? 0),
-      );
+    final now = DateTime.now();
+    setState(() {
+      if (_isNew) {
+        _sessionOwned = true;
+        // Le début est l'appui sur Démarrer, sauf heure choisie à la main.
+        if (!_startedAtChosen && _durationSeconds == 0) _startedAt = now;
+      }
+      _durationBase = _durationSeconds;
+      _runningSince = now;
+      _running = true;
     });
-    setState(() => _running = true);
+    _startFeedingTicker();
+    _rememberFeeding();
+  }
+
+  Future<bool> _confirm({
+    required String title,
+    required String message,
+    required String cancel,
+    required String confirm,
+  }) async =>
+      await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: Text(title),
+          content: Text(message),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: Text(cancel),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: Text(confirm),
+            ),
+          ],
+        ),
+      ) ??
+      false;
+
+  /// Abandonne la séance mémorisée : rien n'est enregistré.
+  Future<void> _abandonSession() async {
+    final confirmed = await _confirm(
+      title: 'Abandonner cette séance ?',
+      message: 'Elle ne sera pas enregistrée dans le journal.',
+      cancel: 'Garder',
+      confirm: 'Abandonner',
+    );
+    if (!confirmed || !mounted) return;
+    await _forgetSession(abandon: true);
+    if (mounted) Navigator.of(context).pop();
+  }
+
+  Future<void> _forgetSession({bool abandon = false}) async {
+    if (!_sessionOwned) return;
+    if (!_isGuided) {
+      await widget.feedingTimer.forget();
+    } else if (abandon) {
+      await widget.pumpingGuide.cancel();
+    } else {
+      await widget.pumpingGuide.forget();
+    }
+  }
+
+  /// Modification d'un allaitement enregistré, minuteur en marche.
+  Future<void> _confirmLeave() async {
+    final confirmed = await _confirm(
+      title: 'Quitter sans valider ?',
+      message: 'Le minuteur en cours sera perdu.',
+      cancel: 'Rester',
+      confirm: 'Quitter',
+    );
+    if (confirmed && mounted) Navigator.of(context).pop();
   }
 
   Future<void> _stopTimer() async {
@@ -307,7 +441,9 @@ class _EventEditorPageState extends State<EventEditorPage> {
         icon: const Icon(Icons.timer_off_rounded),
         title: const Text('Terminer cette session ?'),
         content: Text(
-          'Durée enregistrée : ${_formatDuration(_currentDuration)}.',
+          _progress?.phase == PumpingPhase.preparation
+              ? 'Le tirage n’a pas encore commencé : la séance sera annulée.'
+              : 'Durée : ${_formatDuration(_currentDuration)}. Il restera à valider la séance.',
         ),
         actions: [
           TextButton(
@@ -327,15 +463,22 @@ class _EventEditorPageState extends State<EventEditorPage> {
       return;
     }
     _ticker?.cancel();
-    _durationSeconds = _currentDuration;
-    _stopwatch?.stop();
-    setState(() => _running = false);
+    setState(() {
+      _durationSeconds = _currentDuration;
+      _running = false;
+      _runningSince = null;
+    });
+    _rememberFeeding();
   }
 
   int get _currentDuration => _guidedStart != null
       ? _progress!.pumpingElapsed.inSeconds
-      : _running
-      ? _durationBase + (_stopwatch?.elapsed.inSeconds ?? 0)
+      : _runningSince != null
+      ? _durationBase +
+            DateTime.now()
+                .difference(_runningSince!)
+                .inSeconds
+                .clamp(0, 1 << 31)
       : _durationSeconds;
 
   Future<void> _editDuration() async {
@@ -382,7 +525,13 @@ class _EventEditorPageState extends State<EventEditorPage> {
             onPressed: () {
               final h = int.tryParse(hours.text) ?? 0;
               final m = int.tryParse(minutes.text) ?? 0;
-              Navigator.pop(dialogContext, h * 3600 + m * 60);
+              final unchanged =
+                  h == duration.inHours && m == duration.inMinutes % 60;
+              // Les secondes ne sont pas affichées : ne pas les perdre.
+              Navigator.pop(
+                dialogContext,
+                unchanged ? duration.inSeconds : h * 3600 + m * 60,
+              );
             },
             child: const Text('Valider'),
           ),
@@ -391,7 +540,9 @@ class _EventEditorPageState extends State<EventEditorPage> {
     );
     hours.dispose();
     minutes.dispose();
-    if (result != null) setState(() => _durationSeconds = result);
+    if (result == null || !mounted) return;
+    setState(() => _durationSeconds = result);
+    _rememberFeeding();
   }
 
   Food _food(String id) =>
@@ -427,8 +578,8 @@ class _EventEditorPageState extends State<EventEditorPage> {
     });
   }
 
-  void _save() {
-    if (_running) return;
+  Future<void> _save() async {
+    if (_running || _saving) return;
     final isMeal = widget.type == BabyEventType.meal;
     if (isMeal && _mealFoods.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -438,12 +589,14 @@ class _EventEditorPageState extends State<EventEditorPage> {
     }
     if (_isMeasurement && !_formKey.currentState!.validate()) return;
     final now = DateTime.now();
+    // Une nouvelle mesure est datée de sa saisie ; une modification garde sa date.
+    if (_isMeasurement && _isNew) _startedAt = now;
     final event = BabyEvent(
       id: widget.event?.id ?? now.microsecondsSinceEpoch.toString(),
       babyId: widget.babyId,
       type: widget.type,
-      startedAt: _isMeasurement ? now : _startedAt,
-      createdAt: now,
+      startedAt: _startedAt,
+      createdAt: widget.event?.createdAt ?? now,
       durationSeconds: _isTimed ? _durationSeconds : null,
       breastSide: _isTimed ? _side : null,
       amountMl: widget.type == BabyEventType.bottle ? _amountMl : null,
@@ -459,8 +612,9 @@ class _EventEditorPageState extends State<EventEditorPage> {
           ? double.parse(_measurementController.text.replaceAll(',', '.'))
           : null,
     );
-    if (_sessionOwned) widget.pumpingGuide.forget();
-    Navigator.of(context).pop(event);
+    _saving = true;
+    await _forgetSession();
+    if (mounted) Navigator.of(context).pop(event);
   }
 
   List<Widget> _mealSection(BuildContext context) => [
@@ -557,12 +711,21 @@ class _EventEditorPageState extends State<EventEditorPage> {
 
   @override
   Widget build(BuildContext context) {
-    final existing = widget.event != null;
     final progress = _progress;
+    return PopScope<Object?>(
+      canPop: _isNew || !_running,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _confirmLeave();
+      },
+      child: _buildPage(context, progress),
+    );
+  }
+
+  Widget _buildPage(BuildContext context, PumpingProgress? progress) {
     return Scaffold(
       appBar: AppBar(
         title: Text(
-          '${existing ? 'Modifier' : 'Ajouter'} · ${widget.type.label}',
+          '${_isNew ? 'Ajouter' : 'Modifier'} · ${widget.type.label}',
         ),
       ),
       body: SafeArea(
@@ -594,12 +757,15 @@ class _EventEditorPageState extends State<EventEditorPage> {
                   if (_guidedStart != null) {
                     widget.pumpingGuide.updateSide(_side.name);
                   }
+                  _rememberFeeding();
                 },
               ),
               const SizedBox(height: 24),
               _SectionTitle(
                 title: _isGuided ? 'Durée du tirage' : 'Durée',
-                subtitle: _isGuided
+                subtitle: !_hasTimer
+                    ? 'Ajustez la durée avec le crayon.'
+                    : _isGuided
                     ? _guidedDescription(widget.pumpingPlanFor(DateTime.now()))
                     : 'Lancez le minuteur, ou ajustez la durée manuellement.',
               ),
@@ -618,8 +784,10 @@ class _EventEditorPageState extends State<EventEditorPage> {
                           guide: widget.pumpingGuide,
                         ),
                         const SizedBox(height: 16),
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
+                        Wrap(
+                          alignment: WrapAlignment.center,
+                          spacing: 12,
+                          runSpacing: 8,
                           children: [
                             FilledButton.tonal(
                               onPressed: _canAdjustRunning(-1)
@@ -631,7 +799,6 @@ class _EventEditorPageState extends State<EventEditorPage> {
                               ),
                               child: const Text('− 1 min'),
                             ),
-                            const SizedBox(width: 12),
                             FilledButton.tonal(
                               onPressed: _canAdjustRunning(1)
                                   ? () => _adjustRunning(1)
@@ -647,8 +814,11 @@ class _EventEditorPageState extends State<EventEditorPage> {
                       ] else if (_isGuided &&
                           !_running &&
                           _durationSeconds == 0 &&
-                          widget.event == null)
+                          _isNew)
                         _PumpingStepper(
+                          preparation: widget
+                              .pumpingPlanFor(DateTime.now())
+                              .preparation,
                           minutes: _plannedPumping.inMinutes,
                           onLess: _plannedPumping > PumpingPlan.minPumping
                               ? () => _changePlannedPumping(-1)
@@ -659,7 +829,7 @@ class _EventEditorPageState extends State<EventEditorPage> {
                         )
                       else
                         Text(
-                          _formatClock(_currentDuration),
+                          clockLabel(_currentDuration),
                           style: Theme.of(context).textTheme.displayMedium
                               ?.copyWith(
                                 color: AnanasColors.ink,
@@ -669,28 +839,31 @@ class _EventEditorPageState extends State<EventEditorPage> {
                               ),
                         ),
                       const SizedBox(height: 16),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
+                      Wrap(
+                        alignment: WrapAlignment.center,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        spacing: 8,
+                        runSpacing: 8,
                         children: [
-                          FilledButton.icon(
-                            onPressed: _running ? _stopTimer : _startTimer,
-                            icon: Icon(
-                              _running
-                                  ? Icons.stop_rounded
-                                  : Icons.play_arrow_rounded,
+                          if (_hasTimer)
+                            FilledButton.icon(
+                              onPressed: _running ? _stopTimer : _startTimer,
+                              icon: Icon(
+                                _running
+                                    ? Icons.stop_rounded
+                                    : Icons.play_arrow_rounded,
+                              ),
+                              label: Text(_running ? 'Arrêter' : 'Démarrer'),
+                              style: FilledButton.styleFrom(
+                                minimumSize: const Size(160, 56),
+                                backgroundColor: _running
+                                    ? AnanasColors.cream
+                                    : null,
+                                foregroundColor: _running
+                                    ? AnanasColors.danger
+                                    : null,
+                              ),
                             ),
-                            label: Text(_running ? 'Arrêter' : 'Démarrer'),
-                            style: FilledButton.styleFrom(
-                              minimumSize: const Size(160, 56),
-                              backgroundColor: _running
-                                  ? AnanasColors.cream
-                                  : null,
-                              foregroundColor: _running
-                                  ? AnanasColors.danger
-                                  : null,
-                            ),
-                          ),
-                          const SizedBox(width: 8),
                           IconButton.outlined(
                             tooltip: 'Modifier la durée',
                             onPressed: _running ? null : _editDuration,
@@ -701,14 +874,16 @@ class _EventEditorPageState extends State<EventEditorPage> {
                       if (_running) ...[
                         const SizedBox(height: 8),
                         Text(
-                          _guidedStart != null
-                              ? 'Vous pouvez quitter cet écran : le minuteur et les annonces continuent.'
+                          _isNew
+                              ? !_isGuided
+                                    ? 'Vous pouvez quitter cet écran : le minuteur continue.'
+                                    : 'Vous pouvez quitter cet écran : le minuteur et les annonces continuent.'
                               : 'Le minuteur est en cours.',
                           textAlign: TextAlign.center,
                           style: Theme.of(context).textTheme.bodySmall,
                         ),
                       ],
-                      if (_isGuided) ...[
+                      if (_isGuided && _hasTimer) ...[
                         const SizedBox(height: 8),
                         TextButton.icon(
                           onPressed: widget.pumpingGuide.playTestAnnouncement,
@@ -763,9 +938,11 @@ class _EventEditorPageState extends State<EventEditorPage> {
               ),
             ],
             if (_isMeasurement) ...[
-              const _SectionTitle(
+              _SectionTitle(
                 title: 'Mesure',
-                subtitle: 'La mesure sera datée à l’heure de saisie.',
+                subtitle: _isNew
+                    ? 'La mesure sera datée à l’heure de saisie.'
+                    : 'Mesure du ${dateTimeLabel(_startedAt)}.',
               ),
               const SizedBox(height: 12),
               Form(
@@ -796,6 +973,8 @@ class _EventEditorPageState extends State<EventEditorPage> {
                     final number = double.tryParse(
                       (value ?? '').replaceAll(',', '.'),
                     );
+                    // Vérifier le texte : 4,35 × 100 ne tombe pas juste en calcul.
+                    final decimals = (value ?? '').split(RegExp('[,.]'));
                     if (number == null || number <= 0) {
                       return 'Saisissez une valeur valide.';
                     }
@@ -807,7 +986,8 @@ class _EventEditorPageState extends State<EventEditorPage> {
                       return 'Saisissez une taille en centimètres entiers.';
                     }
                     if (widget.type == BabyEventType.weight &&
-                        (number * 100).roundToDouble() != number * 100) {
+                        decimals.length > 1 &&
+                        decimals[1].length > 2) {
                       return 'Utilisez au maximum deux décimales.';
                     }
                     return null;
@@ -828,6 +1008,14 @@ class _EventEditorPageState extends State<EventEditorPage> {
                 ),
               ),
             ),
+            if (_sessionOwned && !_running) ...[
+              const SizedBox(height: 8),
+              TextButton.icon(
+                onPressed: _abandonSession,
+                icon: const Icon(Icons.delete_outline_rounded),
+                label: const Text('Abandonner la séance'),
+              ),
+            ],
           ],
         ),
       ),
@@ -921,17 +1109,9 @@ class _GuidedStatus extends StatelessWidget {
     final preparing = progress.phase == PumpingPhase.preparation;
     final plan = progress.plan;
     final remaining = progress.remainingInPhase;
-    final seconds = (remaining.inMilliseconds / 1000).ceil();
-    final String hint;
-    if (preparing) {
-      hint = 'puis tirage automatique';
-    } else if (plan.halfway == null || progress.halfwayPassed) {
-      final end = DateTime.now().add(remaining);
-      hint =
-          'fin prévue à ${end.hour.toString().padLeft(2, '0')}:${end.minute.toString().padLeft(2, '0')}';
-    } else {
-      hint = 'annonce à ${plan.halfway!.inMinutes} min';
-    }
+    final hint = preparing
+        ? 'puis tirage automatique'
+        : 'fin prévue à ${timeLabel(DateTime.now().add(remaining))}';
     return Column(
       children: [
         Row(
@@ -977,7 +1157,7 @@ class _GuidedStatus extends StatelessWidget {
                       ),
                     ),
                     Text(
-                      '${(seconds ~/ 60).toString().padLeft(2, '0')}:${(seconds % 60).toString().padLeft(2, '0')}',
+                      countdownLabel(remaining),
                       style: theme.textTheme.displayLarge?.copyWith(
                         color: AnanasColors.ink,
                         fontSize: 56,
@@ -1000,7 +1180,7 @@ class _GuidedStatus extends StatelessWidget {
         if (!preparing) ...[
           const SizedBox(height: 12),
           Text(
-            'Tirage : ${_formatClock(progress.pumpingElapsed.inSeconds)}',
+            'Tirage : ${clockLabel(progress.pumpingElapsed.inSeconds)}',
             style: theme.textTheme.bodyMedium,
           ),
         ],
@@ -1014,11 +1194,13 @@ class _GuidedStatus extends StatelessWidget {
 /// Réglage de la durée du tirage avant de démarrer.
 class _PumpingStepper extends StatelessWidget {
   const _PumpingStepper({
+    required this.preparation,
     required this.minutes,
     required this.onLess,
     required this.onMore,
   });
 
+  final Duration preparation;
   final int minutes;
   final VoidCallback? onLess;
   final VoidCallback? onMore;
@@ -1026,7 +1208,7 @@ class _PumpingStepper extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final end = DateTime.now().add(Duration(minutes: 2 + minutes));
+    final end = DateTime.now().add(preparation + Duration(minutes: minutes));
     Widget button(
       IconData icon,
       String tooltip,
@@ -1055,23 +1237,26 @@ class _PumpingStepper extends StatelessWidget {
               onLess,
               AnanasColors.pineappleSoft,
             ),
-            Column(
-              children: [
-                Text(
-                  '$minutes',
-                  style: theme.textTheme.displayLarge?.copyWith(
-                    color: AnanasColors.ink,
-                    fontSize: 64,
-                    height: 1,
+            Expanded(
+              child: Column(
+                children: [
+                  Text(
+                    '$minutes',
+                    style: theme.textTheme.displayLarge?.copyWith(
+                      color: AnanasColors.ink,
+                      fontSize: 64,
+                      height: 1,
+                    ),
                   ),
-                ),
-                Text(
-                  'minutes de tirage',
-                  style: theme.textTheme.titleSmall?.copyWith(
-                    color: AnanasColors.inkMuted,
+                  Text(
+                    'minutes de tirage',
+                    textAlign: TextAlign.center,
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      color: AnanasColors.inkMuted,
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
             button(
               Icons.add_rounded,
@@ -1089,7 +1274,7 @@ class _PumpingStepper extends StatelessWidget {
             borderRadius: BorderRadius.circular(999),
           ),
           child: Text(
-            'Fin prévue à ${end.hour.toString().padLeft(2, '0')}:${end.minute.toString().padLeft(2, '0')}',
+            'Fin prévue à ${timeLabel(end)}',
             style: const TextStyle(
               fontWeight: FontWeight.w700,
               color: AnanasColors.leafDark,
@@ -1171,9 +1356,7 @@ class _DateTimeCard extends StatelessWidget {
       onTap: onTap,
       leading: const CircleAvatar(child: Icon(Icons.calendar_month_rounded)),
       title: const Text('Date et heure de début'),
-      subtitle: Text(
-        '${startedAt.day.toString().padLeft(2, '0')}/${startedAt.month.toString().padLeft(2, '0')}/${startedAt.year} · ${startedAt.hour.toString().padLeft(2, '0')}:${startedAt.minute.toString().padLeft(2, '0')}',
-      ),
+      subtitle: Text(dateTimeLabel(startedAt)),
       trailing: const Icon(Icons.edit_calendar_rounded),
     ),
   );
@@ -1209,20 +1392,10 @@ class _SectionTitle extends StatelessWidget {
 String _guidedDescription(PumpingPlan plan) {
   final base =
       '${plan.preparation.inMinutes} min de préparation, puis le tirage. Annonce vocale à la fin de chaque étape';
-  if (plan.halfway != null) {
-    return '$base, et à ${plan.halfway!.inMinutes} min de tirage.';
-  }
   if (plan == PumpingPlan.night) {
     return '$base. Tirage de nuit (1 h - 6 h) : 10 min par défaut.';
   }
   return '$base. Durée réglable avec − et +, même pendant la séance.';
-}
-
-String _formatClock(int seconds) {
-  final hours = seconds ~/ 3600;
-  final minutes = (seconds ~/ 60) % 60;
-  final remainder = seconds % 60;
-  return '${hours.toString().padLeft(2, '0')}:${minutes.toString().padLeft(2, '0')}:${remainder.toString().padLeft(2, '0')}';
 }
 
 String _formatDuration(int seconds) {

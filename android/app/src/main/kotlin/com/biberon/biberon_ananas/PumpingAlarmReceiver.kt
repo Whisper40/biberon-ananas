@@ -20,9 +20,7 @@ class PumpingAlarmReceiver : BroadcastReceiver() {
         val appContext = context.applicationContext
         val step = intent.getStringExtra(PumpingAlarms.EXTRA_STEP) ?: return
         val phaseEnd = intent.getLongExtra(PumpingAlarms.EXTRA_PHASE_END, 0L)
-        val pumpingMinutes = intent.getIntExtra(PumpingAlarms.EXTRA_PUMPING_MINUTES, 20)
-        val halfwayMinutes = intent.getIntExtra(PumpingAlarms.EXTRA_HALFWAY_MINUTES, 10)
-        val remainingMinutes = pumpingMinutes - halfwayMinutes
+        val pumpingMinutes = intent.getIntExtra(PumpingAlarms.EXTRA_PUMPING_MINUTES, 15)
         PumpingAlarms.ensureChannels(appContext)
 
         val speech: String
@@ -39,16 +37,6 @@ class PumpingAlarmReceiver : BroadcastReceiver() {
                     }
                 }
             }
-            PumpingAlarms.STEP_HALFWAY -> {
-                speech = "$halfwayMinutes minutes écoulées. Encore $remainingMinutes minutes."
-                notify = {
-                    PumpingAlarms.showAlert(
-                        appContext,
-                        "$halfwayMinutes minutes écoulées",
-                        "Encore $remainingMinutes minutes de tirage.",
-                    )
-                }
-            }
             PumpingAlarms.STEP_TEST -> {
                 speech = "Voici le volume des annonces."
                 notify = {}
@@ -62,9 +50,18 @@ class PumpingAlarmReceiver : BroadcastReceiver() {
             }
             else -> return
         }
+        if (step == PumpingAlarms.STEP_TEST) {
+            // Un essai ne coupe pas une annonce déjà en cours.
+            if (Announcement.isPlaying) return
+        } else {
+            // Une vraie alerte passe avant, et l'annonce coupée rétablit le volume
+            // d'origine : la suivante ne prend pas le volume réduit pour le réglage
+            // de l'utilisateur.
+            Announcement.stopAll()
+        }
         // La séance est finie après l'annonce de fin : le micro n'est plus utile.
         val onFinished: () -> Unit =
-            if (step == PumpingAlarms.STEP_DONE) ({ PumpingSessionService.stop(appContext) }) else ({})
+            if (step == PumpingAlarms.STEP_DONE) ({ PumpingSessionService.stopIfEnded(appContext) }) else ({})
         Announcement(appContext, speech, notify, onFinished, goAsync()).start()
     }
 
@@ -89,7 +86,7 @@ private class Announcement(
     private var player: MediaPlayer? = null
     private var ringtone: Ringtone? = null
     private var tts: TextToSpeech? = null
-    private var volumeChange: PumpingAlarms.VolumeChange? = null
+    private var previousVolume: Int? = null
     private var measured = false
     private var chimeDone = false
     private var ttsReady = false
@@ -120,7 +117,7 @@ private class Announcement(
             notify()
         } catch (_: Exception) {
         }
-        volumeChange = PumpingAlarms.applyAnnouncementVolume(context, fresh ?: AmbientNoise.lastLevel(context))
+        previousVolume = PumpingAlarms.applyAnnouncementVolume(context, fresh ?: AmbientNoise.lastLevel(context))
         playChime()
     }
 
@@ -220,7 +217,7 @@ private class Announcement(
         ringtone = null
         tts?.shutdown()
         tts = null
-        volumeChange?.let { PumpingAlarms.restoreAlarmVolume(context, it) }
+        previousVolume?.let { PumpingAlarms.restoreAlarmVolume(context, it) }
         try {
             onFinished()
         } catch (_: Exception) {
@@ -233,6 +230,12 @@ private class Announcement(
     companion object {
         /** Référence forte : empêche Android de libérer une annonce en cours. */
         private val active = mutableSetOf<Announcement>()
+
+        val isPlaying: Boolean
+            get() = active.isNotEmpty()
+
+        fun stopAll() = active.toList().forEach { it.finish() }
+
         const val MAX_DURATION_MS = 11_000L
         const val MEASURE_TIMEOUT_MS = AmbientNoise.MEASURE_MS + 1_000L
         const val CHIME_TIMEOUT_MS = 5_500L

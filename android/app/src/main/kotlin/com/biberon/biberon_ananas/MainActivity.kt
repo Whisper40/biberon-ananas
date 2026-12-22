@@ -11,7 +11,7 @@ import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
     /** Dernière séance planifiée, relancée si le micro vient d'être autorisé. */
-    private var lastSchedule: (() -> Unit)? = null
+    private var lastSchedule: ((measure: Boolean) -> Unit)? = null
 
     override fun onStart() {
         super.onStart()
@@ -32,15 +32,16 @@ class MainActivity : FlutterActivity() {
                         val start = call.argument<Number>("startMillis")!!.toLong()
                         val preparation = call.argument<Number>("preparationMillis")!!.toLong()
                         val pumping = call.argument<Number>("pumpingMillis")!!.toLong()
-                        val halfway = call.argument<Number>("halfwayMillis")!!.toLong()
-                        val schedule = {
-                            // Première mesure du bruit au lancement du tirage.
-                            AmbientNoise.measure(applicationContext) {}
-                            PumpingAlarms.schedule(applicationContext, start, preparation, pumping, halfway)
+                        // Un réglage ± 1 min en cours de séance ne relance ni la
+                        // mesure du bruit ni les demandes d'autorisation.
+                        val initial = call.argument<Boolean>("initial") == true
+                        val schedule = { measure: Boolean ->
+                            if (measure) AmbientNoise.measure(applicationContext) {}
+                            PumpingAlarms.schedule(applicationContext, start, preparation, pumping)
                         }
                         lastSchedule = schedule
-                        requestMissingPermissions()
-                        schedule()
+                        if (initial) requestMissingPermissions()
+                        schedule(initial)
                         result.success(null)
                     }
                     "testAnnouncement" -> {
@@ -62,7 +63,6 @@ class MainActivity : FlutterActivity() {
                                     "decibels" to it.decibels,
                                     "label" to it.ambience.label,
                                     "percent" to appliedPercent(AnnouncementVolume.ratio(it.decibels, hour)),
-                                    "measuredAtMillis" to it.measuredAt,
                                 )
                             },
                         )
@@ -104,8 +104,9 @@ class MainActivity : FlutterActivity() {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         // Micro tout juste autorisé au lancement d'un tirage : on relance la
         // planification pour mesurer aussitôt et garder le micro pendant la séance.
-        if (requestCode == PERMISSIONS_REQUEST && AmbientNoise.hasPermission(this)) {
-            lastSchedule?.invoke()
+        val microphone = permissions.indexOf(Manifest.permission.RECORD_AUDIO)
+        if (requestCode == PERMISSIONS_REQUEST && grantResults.getOrNull(microphone) == PackageManager.PERMISSION_GRANTED) {
+            lastSchedule?.invoke(true)
         }
     }
 

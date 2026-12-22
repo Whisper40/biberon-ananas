@@ -1,16 +1,23 @@
 import 'package:flutter/material.dart';
 
 import '../models/baby.dart';
+import '../utils/labels.dart';
 
 class BabyFormPage extends StatefulWidget {
   const BabyFormPage({
     required this.onSaved,
     this.onboarding = false,
+    this.baby,
+    this.onDelete,
     super.key,
   });
 
   final Future<void> Function(Baby baby) onSaved;
   final bool onboarding;
+
+  /// Profil à modifier, ou rien pour en créer un.
+  final Baby? baby;
+  final VoidCallback? onDelete;
 
   @override
   State<BabyFormPage> createState() => _BabyFormPageState();
@@ -18,9 +25,9 @@ class BabyFormPage extends StatefulWidget {
 
 class _BabyFormPageState extends State<BabyFormPage> {
   final _formKey = GlobalKey<FormState>();
-  final _nameController = TextEditingController();
-  DateTime _birthDate = DateTime.now();
-  BabyGender _gender = BabyGender.girl;
+  late final _nameController = TextEditingController(text: widget.baby?.name);
+  late DateTime _birthDate = widget.baby?.birthDate ?? DateTime.now();
+  late BabyGender _gender = widget.baby?.gender ?? BabyGender.girl;
   bool _saving = false;
 
   @override
@@ -44,7 +51,7 @@ class _BabyFormPageState extends State<BabyFormPage> {
     if (!_formKey.currentState!.validate()) return;
     setState(() => _saving = true);
     final baby = Baby(
-      id: DateTime.now().microsecondsSinceEpoch.toString(),
+      id: widget.baby?.id ?? DateTime.now().microsecondsSinceEpoch.toString(),
       name: _nameController.text.trim(),
       gender: _gender,
       birthDate: _birthDate,
@@ -62,7 +69,13 @@ class _BabyFormPageState extends State<BabyFormPage> {
     return Scaffold(
       appBar: widget.onboarding
           ? null
-          : AppBar(title: const Text('Ajouter un enfant')),
+          : AppBar(
+              title: Text(
+                widget.baby == null
+                    ? 'Ajouter un enfant'
+                    : 'Modifier le profil',
+              ),
+            ),
       body: SafeArea(
         child: Center(
           child: ConstrainedBox(
@@ -88,7 +101,9 @@ class _BabyFormPageState extends State<BabyFormPage> {
                 Text(
                   widget.onboarding
                       ? 'Commençons par votre bébé'
-                      : 'Un nouveau petit profil',
+                      : widget.baby == null
+                      ? 'Un nouveau petit profil'
+                      : 'Profil de ${widget.baby!.name}',
                   style: Theme.of(context).textTheme.headlineMedium?.copyWith(
                     fontWeight: FontWeight.w800,
                   ),
@@ -149,9 +164,7 @@ class _BabyFormPageState extends State<BabyFormPage> {
                         icon: const Icon(Icons.calendar_month_rounded),
                         label: Padding(
                           padding: const EdgeInsets.symmetric(vertical: 14),
-                          child: Text(
-                            'Né(e) le ${_birthDate.day.toString().padLeft(2, '0')}/${_birthDate.month.toString().padLeft(2, '0')}/${_birthDate.year}',
-                          ),
+                          child: Text('Né(e) le ${dateLabel(_birthDate)}'),
                         ),
                       ),
                       const SizedBox(height: 28),
@@ -170,10 +183,23 @@ class _BabyFormPageState extends State<BabyFormPage> {
                           child: Text(
                             widget.onboarding
                                 ? 'Créer le profil'
-                                : 'Ajouter cet enfant',
+                                : widget.baby == null
+                                ? 'Ajouter cet enfant'
+                                : 'Enregistrer',
                           ),
                         ),
                       ),
+                      if (widget.onDelete != null) ...[
+                        const SizedBox(height: 12),
+                        TextButton.icon(
+                          onPressed: _saving ? null : widget.onDelete,
+                          style: TextButton.styleFrom(
+                            foregroundColor: colors.error,
+                          ),
+                          icon: const Icon(Icons.delete_outline_rounded),
+                          label: const Text('Supprimer ce profil'),
+                        ),
+                      ],
                     ],
                   ),
                 ),
