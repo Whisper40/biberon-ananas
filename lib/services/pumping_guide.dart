@@ -5,13 +5,13 @@ import 'package:shared_preferences/shared_preferences.dart';
 class PumpingPlan {
   const PumpingPlan({
     this.preparation = const Duration(minutes: 2),
-    this.pumping = const Duration(minutes: 15),
+    this.pumping = const Duration(minutes: 18),
   });
 
   /// Tirage de nuit : 10 min.
   static const night = PumpingPlan(pumping: Duration(minutes: 10));
 
-  /// Entre 1 h et 6 h du matin, le tirage dure 10 min au lieu de 15.
+  /// Entre 1 h et 6 h du matin, le tirage dure 10 min au lieu de 18.
   static PumpingPlan forStart(DateTime startedAt) =>
       isNight(startedAt) ? night : const PumpingPlan();
 
