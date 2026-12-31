@@ -254,7 +254,7 @@ void main() {
       await tester.pump(const Duration(seconds: 5));
       await tester.pumpAndSettle();
       await _tap(tester, find.text(_validate));
-      expect(repository.events.single.durationSeconds, 15 * 60);
+      expect(repository.events.single.durationSeconds, 18 * 60);
       expect(find.byType(ActivePumpingBanner), findsNothing);
     });
 

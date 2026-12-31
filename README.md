@@ -8,7 +8,7 @@ Application Android de suivi du quotidien de bébé, inspirée du thème Materia
 - Journal local par enfant affichant les événements des 30 derniers jours (et plus anciens à la demande), filtrable par catégorie, avec les écarts datés entre chaque événement.
 - Allaitement et tirage : sein gauche, droit ou les deux, début modifiable, minuteur avec confirmation d’arrêt, durée ajustable manuellement.
 - Minuteur d’allaitement et tirage guidé conservés quand on quitte l’écran ou l’application : un bandeau y ramène jusqu’à la validation ou l’abandon.
-- Tirage guidé : un appui sur Démarrer enchaîne 2 min de préparation puis 15 min de tirage (10 min entre 1 h et 6 h du matin ; réglable de 5 à 30 min), avec une annonce sonore et vocale en français à la fin de chaque étape et arrêt automatique. Les alertes sont planifiées auprès d’Android (alarmes exactes) et fonctionnent écran verrouillé ou application fermée. Leur volume suit le bruit ambiant et l’heure (détail dans `AGENT.md`) ; celui du réveil est rétabli après chaque annonce.
+- Tirage guidé : un appui sur Démarrer enchaîne 2 min de préparation puis 18 min de tirage (10 min entre 1 h et 6 h du matin ; réglable de 5 à 30 min), avec une annonce sonore et vocale en français à la fin de chaque étape et arrêt automatique. Les alertes sont planifiées auprès d’Android (alarmes exactes) et fonctionnent écran verrouillé ou application fermée. Leur volume suit le bruit ambiant et l’heure (détail dans `AGENT.md`) ; celui du réveil est rétabli après chaque annonce.
 - Couche : heure modifiable et catégorie Pipi, Caca ou Pipi + Caca.
 - Biberon : début modifiable et quantité de 10 à 300 mL par incréments de 10, ou N/A.
 - Poids au centième de kilogramme et taille au centimètre entier.

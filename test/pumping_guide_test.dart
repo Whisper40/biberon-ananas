@@ -148,7 +148,7 @@ void main() {
     test('tirage de 10 min entre 1 h et 6 h', () {
       expect(
         PumpingPlan.forStart(DateTime(2026, 12, 12, 0, 59)).pumping,
-        const Duration(minutes: 15),
+        const Duration(minutes: 18),
       );
       final night = PumpingPlan.forStart(DateTime(2026, 12, 12, 1));
       expect(night.pumping, const Duration(minutes: 10));
@@ -158,18 +158,18 @@ void main() {
       );
       expect(
         PumpingPlan.forStart(DateTime(2026, 12, 12, 6)).pumping,
-        const Duration(minutes: 15),
+        const Duration(minutes: 18),
       );
     });
 
-    test('terminé après 17 minutes, tirage plafonné à 15 minutes', () {
+    test('terminé après 20 minutes, tirage plafonné à 18 minutes', () {
       final progress = PumpingProgress(
         plan,
         start,
         start.add(const Duration(minutes: 40)),
       );
       expect(progress.phase, PumpingPhase.done);
-      expect(progress.pumpingElapsed, const Duration(minutes: 15));
+      expect(progress.pumpingElapsed, const Duration(minutes: 18));
       expect(progress.pumpingStartedAt, start.add(const Duration(minutes: 2)));
     });
   });
@@ -191,21 +191,21 @@ void main() {
     _tallScreen(tester);
     final guide = _FakeGuide();
     await _openEditor(tester, guide, const PumpingPlan(), (_) {});
-    expect(find.text('15'), findsOneWidget);
+    expect(find.text('18'), findsOneWidget);
 
     await tester.tap(find.byTooltip('Une minute de plus'));
     await tester.tap(find.byTooltip('Une minute de plus'));
     await tester.pump();
-    expect(find.text('17'), findsOneWidget);
+    expect(find.text('20'), findsOneWidget);
 
     await tester.tap(find.byTooltip('Une minute de moins'));
     await tester.pump();
-    expect(find.text('16'), findsOneWidget);
+    expect(find.text('19'), findsOneWidget);
 
     await tester.tap(find.text('Démarrer'));
     await tester.pump();
-    expect(guide.plan!.pumping, const Duration(minutes: 16));
-    expect(find.text('Tirage · 16 min'), findsOneWidget);
+    expect(guide.plan!.pumping, const Duration(minutes: 19));
+    expect(find.text('Tirage · 19 min'), findsOneWidget);
     await tester.tap(find.text('Arrêter'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Arrêter').last);
@@ -238,14 +238,14 @@ void main() {
 
     await tester.tap(find.text('+ 1 min'));
     await tester.pump();
-    expect(guide.calls, contains('adjust:16'));
-    expect(find.text('Tirage · 16 min'), findsOneWidget);
+    expect(guide.calls, contains('adjust:19'));
+    expect(find.text('Tirage · 19 min'), findsOneWidget);
 
     await tester.tap(find.text('− 1 min'));
     await tester.tap(find.text('− 1 min'));
     await tester.pump();
-    expect(guide.calls, contains('adjust:14'));
-    expect(find.text('Tirage · 14 min'), findsOneWidget);
+    expect(guide.calls, contains('adjust:17'));
+    expect(find.text('Tirage · 17 min'), findsOneWidget);
 
     await tester.tap(find.text('Arrêter'));
     await tester.pumpAndSettle();
@@ -307,7 +307,7 @@ void main() {
     await _openEditor(tester, guide, const PumpingPlan(), (e) => saved = e);
     await tester.pumpAndSettle(const Duration(seconds: 5));
 
-    expect(find.text('00:15:00'), findsOneWidget);
+    expect(find.text('00:18:00'), findsOneWidget);
     await tester.scrollUntilVisible(
       find.text('Valider et ouvrir le journal'),
       200,
@@ -315,7 +315,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Valider et ouvrir le journal'));
     await tester.pumpAndSettle();
-    expect(saved!.durationSeconds, 15 * 60);
+    expect(saved!.durationSeconds, 18 * 60);
     expect(saved!.startedAt, startedAt.add(const Duration(minutes: 2)));
     expect(saved!.breastSide, BreastSide.right);
   });
